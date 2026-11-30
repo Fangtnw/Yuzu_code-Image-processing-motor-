@@ -17,18 +17,25 @@ def build_parser():
                         help="Detector's inward contour shift, restored for outer-surface feed")
     parser.add_argument("--peel-depth-mm", type=float, default=0.0,
                         help="Additional inward blade depth beyond the outer surface")
+    parser.add_argument("--motor3-offset-mm", type=float, default=0.0,
+                        help="Signed Motor 3 mechanical feed correction; positive moves inward")
+    parser.add_argument("--motor4-offset-mm", type=float, default=0.0,
+                        help="Signed Motor 4 mechanical feed correction; positive moves inward")
     parser.add_argument("--timeout-s", type=float, default=5.0)
     return parser
 
 
 def build_rows(data, motor3_center_mm=35.0, motor4_center_mm=35.0,
-               source_inset_mm=3.0, peel_depth_mm=0.0):
+               source_inset_mm=3.0, peel_depth_mm=0.0,
+               motor3_offset_mm=0.0, motor4_offset_mm=0.0):
     profile = ContourFeedProfile(data, source_inset_mm, peel_depth_mm)
     return tuple(
         profile.targets_at_motor5(
             waypoint.motor5_target_deg,
             motor3_center_distance_mm=motor3_center_mm,
             motor4_center_distance_mm=motor4_center_mm,
+            motor3_offset_mm=motor3_offset_mm,
+            motor4_offset_mm=motor4_offset_mm,
         )
         for waypoint in orbit_waypoints()
         if waypoint.update_slides
@@ -64,7 +71,8 @@ def main():
             raise RuntimeError("No complete /yuzu/contour_point_offsets message received")
         try:
             rows = build_rows(node.data, args.motor3_center_mm, args.motor4_center_mm,
-                              args.source_inset_mm, args.peel_depth_mm)
+                              args.source_inset_mm, args.peel_depth_mm,
+                              args.motor3_offset_mm, args.motor4_offset_mm)
         except ValueError as error:
             raise SystemExit(f"Contour feed preview rejected: {error}") from error
     finally:

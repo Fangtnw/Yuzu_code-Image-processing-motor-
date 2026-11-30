@@ -120,7 +120,8 @@ Current linear speed caps are Motor 1 at 480 mm/s and Motors 3/4 at 32 mm/s,
 all at 80% of their published maximums. Motor 1 uses a 480 mm/s² ramp (1 s to
 or from cap); Motors 3/4 use 64 mm/s² (0.5 s to or from cap). These times
 require a sufficiently long move. Motor 1
-is guarded to 0..400 mm and Motors 3/4 to 0..20 mm. Motor 3 uses the
+defaults to 0..250 mm (GUI-adjustable within the 400 mm actuator envelope)
+and Motors 3/4 to 0..30 mm. Motor 3 uses the
 custom `motor3_position` interface and `/dynamic_joint_states` feedback. Use
 the GUI's **Show motion details** control to review range, velocity,
 acceleration, and deceleration before commanding motion.

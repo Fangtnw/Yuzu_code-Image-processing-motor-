@@ -5,10 +5,13 @@
 The camera measures the yuzu contour. Motors 3 and 4 use the selected
 contour radii for peeling feed. The GUI's current Operation Sequence tab
 indexes Motor 6, captures camera data after the conveyor stops, pierces and
-lifts with Motor 1, runs the coordinated Motor 3/4/5 peel, then returns Motor
-1 home. The Step 3 plan moves Motor 5 to +90°, sweeps counterclockwise to
--10° while interpolating slide targets from the captured 5° contour,
-retracts both slides, then returns Motor 5 to zero. See
+lifts with Motor 1, starts Motor 2 rotation in the selected direction, checks Motor 5 at its 0°
+origin in a separate peeler setup step, runs the coordinated Motor 3/4/5 peel,
+stops Motor 2, then returns Motor 1 home. The peel step sweeps Motor 5
+counterclockwise from 0° to -100° after the initial grip settles. The added
+grip offsets fade out during the first 5°; it then follows the captured 5°
+contour, returns Motor 5 to -90° with the slides at their final feed targets,
+retracts both slides, and returns Motor 5 to 0° at 20 rpm. See
 [MOTOR5_PEEL_ORBIT.md](MOTOR5_PEEL_ORBIT.md).
 
 ## Current machine roles
@@ -22,8 +25,8 @@ retracts both slides, then returns Motor 5 to zero. See
 | 6 | Index the next fruit fixture |
 
 The full sequence can run from one GUI button, while individual steps remain
-selectable. Motor 2 fruit rotation is still manual and is not started by this
-sequence. The full cycle has offline tests; it has not been validated as a
+selectable. The Motor 2 stage uses an editable speed (default 250 rpm)
+and stops automatically after the peel or on a sequence stop. The full cycle has offline tests; it has not been validated as a
 powered end-to-end cycle on the machine.
 
 ## Camera input and diameter
@@ -60,7 +63,7 @@ the 5° contour feed distances.
 The preliminary outer-surface slide target is
 `35 - (mean(radius_primary, radius_mirror) + source_inset_mm)` mm using the
 inset contour points for each blade. The source inset is currently 3 mm and
-additional peel depth is 0 mm. Reject any target outside 0..20 mm;
+additional peel depth is 0 mm. Reject any target outside 0..30 mm;
 do not clip it. The 5° orbit and required angle mapping are recorded in
 `MOTOR5_PEEL_ORBIT.md`. Confirm the detector-angle direction and blade
 geometry before changing the GUI sequence or enabling automatic slide
@@ -74,9 +77,9 @@ topics are:
 | Topic | Type | Units/range |
 |---|---|---|
 | `/yuzu/motor2/target_velocity_rpm` | `Float64` | signed rpm, ±416 |
-| `/yuzu/motor3/target_position_mm` | `Float64` | absolute mm, 0..20 |
-| `/yuzu/motor4/target_position_mm` | `Float64` | absolute mm, 0..20 |
-| `/yuzu/motor5/target_position_deg` | `Float64` | runtime-relative degrees, ±180 |
+| `/yuzu/motor3/target_position_mm` | `Float64` | absolute mm, 0..30 |
+| `/yuzu/motor4/target_position_mm` | `Float64` | absolute mm, 0..30 |
+| `/yuzu/motor5/target_position_deg` | `Float64` | runtime-relative degrees, default −180..+45 |
 | `/yuzu/motor5/set_zero` | `Empty` | capture stopped reference |
 
 Motor 2's velocity watchdog needs periodic commands while spinning. The
@@ -95,5 +98,5 @@ before a powered test. Keep the physical stop accessible.
 3. Confirm the fixed Motor 5 target sequence and zero pose. Verify each move
    with the blades clear and measured Motor 5 feedback.
 4. Calculate Motor 3/4 targets only after the geometry is known, validate
-   each against the guarded 0..20 mm range, and stage a no-contact run before
+   each against the guarded 0..30 mm range, and stage a no-contact run before
    touching fruit.

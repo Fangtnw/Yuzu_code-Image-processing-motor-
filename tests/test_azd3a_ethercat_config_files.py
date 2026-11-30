@@ -235,25 +235,26 @@ class Azd3aEthercatConfigFileTests(unittest.TestCase):
         self.assertIn("AXIS1_MIN_MM = 0.0", text)
         self.assertIn("AXIS1_MAX_MM = 400.0", text)
         self.assertIn("AXIS1_INCREMENT_MM = 0.0012", text)
-        self.assertIn("AXIS1_VELOCITY_MM_S = 600.0", text)
-        self.assertIn("AXIS1_ACCELERATION_MM_S2 = 450.0", text)
+        self.assertIn("AXIS1_VELOCITY_MM_S = 450.0", text)
+        self.assertIn("AXIS1_ACCELERATION_MM_S2 = 225.0", text)
         self.assertIn("AXIS2_GUI_MAX_RPM = 416.0", text)
         self.assertIn("AXIS2_ACCELERATION_RPM_S = 832.0", text)
         self.assertIn("MOTOR4_MIN_MM = 0.0", text)
-        self.assertIn("MOTOR4_MAX_MM = 20.0", text)
-        self.assertIn("MOTOR3_MAX_MM = 20.0", text)
+        self.assertIn("MOTOR4_MAX_MM = 30.0", text)
+        self.assertIn("MOTOR3_MAX_MM = 30.0", text)
         self.assertIn("MOTOR4_INCREMENT_MM = 0.0001", text)
         self.assertIn("MOTOR3_4_VELOCITY_MM_S = 40.0", text)
-        self.assertIn("MOTOR3_ACCELERATION_MM_S2 = 80.0", text)
-        self.assertIn("MOTOR4_ACCELERATION_MM_S2 = 80.0", text)
+        self.assertIn("MOTOR3_ACCELERATION_MM_S2 = 200.0", text)
+        self.assertIn("MOTOR4_ACCELERATION_MM_S2 = 200.0", text)
         self.assertIn("MOTOR5_ACCELERATION_RPM_S = 300.0", text)
         self.assertIn("MOTOR6_ACCELERATION_RPM_S = 120.0", text)
         self.assertIn('self.motor6_entry.insert(0, f"{MOTOR6_DEFAULT_INDEX_SPEED_MM_S:.3f}")', text)
-        self.assertIn("MOTOR5_MAX_ANGLE_DEG = 180.0", text)
+        self.assertIn("MOTOR5_MAX_ANGLE_DEG = 45.0", text)
+        self.assertIn("MOTOR5_DEFAULT_MIN_ANGLE_DEG = -180.0", text)
         self.assertIn("MOTOR5_HARDWARE_STEP_DEG = 0.0018", text)
         self.assertIn("Set current position as zero", text)
-        self.assertIn("CW (+)", text)
-        self.assertIn("CCW (−)", text)
+        self.assertIn("CW (−)", text)
+        self.assertIn("CCW (+)", text)
         self.assertIn("step_target", text)
         self.assertIn("step_axis1", text)
         self.assertIn("step_motor3", text)
@@ -271,7 +272,7 @@ class Azd3aEthercatConfigFileTests(unittest.TestCase):
         self.assertNotIn("before=self.command_status_label", text)
         self.assertIn("Show hardware & motion details", text)
         self.assertIn("Step 1 · Motor 6 positioning distance (mm)", text)
-        self.assertIn("Motor 1 lift distance (mm)", text)
+        self.assertIn('("Motor 1 lift distance (mm)", "155.0")', text)
         self.assertIn("Fixed demo inset radius (mm)", text)
         self.assertIn("Acceleration", text)
         self.assertIn("Deceleration", text)
@@ -285,6 +286,8 @@ class Azd3aEthercatConfigFileTests(unittest.TestCase):
         modules = dict(re.findall(r'<ec_module name="([^"]+)">(.*?)</ec_module>', xacro, re.S))
         self.assertIn('<param name="position">0</param>', modules["azd3a_motor1_motor2"])
         self.assertIn('<param name="position">1</param>', modules["azd3a_motor4_motor3_motor5"])
+        motor4_block = xacro.split('<joint name="motor4_joint">', 1)[1]
+        self.assertEqual(motor4_block.split('</joint>', 1)[0].count('<param name="max">0.030</param>'), 2)
 
     def test_combined_backend_uses_all_three_slave0_axes(self):
         slave_text = (MOTION_CMD / "config" / "azd3a_motor1_motor2_slave.yaml").read_text(encoding="utf-8").lower()
@@ -323,7 +326,7 @@ class Azd3aEthercatConfigFileTests(unittest.TestCase):
         self.assertIn("motor3_raw_position_controller", controller_text)
         self.assertIn("motor4_raw_position_controller", controller_text)
         self.assertIn("motor6_raw_position_controller", controller_text)
-        self.assertIn('"max_acceleration_m_s2": 0.450', launch_text)
+        self.assertIn('"max_acceleration_m_s2": 0.225', launch_text)
         self.assertIn('"max_rpm": 416.0', launch_text)
         self.assertIn('"max_acceleration_rpm_s": 832.0', launch_text)
         self.assertIn('executable="azd3a_motor4_position_guard"', launch_text)
@@ -342,10 +345,10 @@ class Azd3aEthercatConfigFileTests(unittest.TestCase):
             'RAW_TOPIC = "/motor3_raw_position_controller/commands"',
             'INTERFACE_NAME = "motor3_position"',
             "MIN_POSITION_MM = 0.0",
-            "MAX_POSITION_MM = 20.0",
+            "MAX_POSITION_MM = 30.0",
             "MIN_INCREMENT_MM = 0.0001",
             "MAX_VELOCITY_M_S = 0.040",
-            "MAX_ACCELERATION_M_S2 = 0.080",
+            "MAX_ACCELERATION_M_S2 = 0.200",
             'DynamicJointState, "/dynamic_joint_states"',
             "if not self.operator_command_received:",
         ):
@@ -359,13 +362,13 @@ class Azd3aEthercatConfigFileTests(unittest.TestCase):
             'PUBLIC_TOPIC = "/motor4_position_controller/commands_mm"',
             'RAW_TOPIC = "/motor4_raw_position_controller/commands"',
             "MIN_POSITION_MM = 0.0",
-            "MAX_POSITION_MM = 20.0",
+            "MAX_POSITION_MM = 30.0",
             "MIN_INCREMENT_MM = 0.0001",
             "HARD_MAX_POSITION_MM = 30.0",
             "HARD_MAX_VELOCITY_M_S = 0.040",
             "HARD_MAX_ACCELERATION_M_S2 = 0.2",
             "REQUIRED_VELOCITY_M_S = 0.040",
-            "DEFAULT_ACCELERATION_M_S2 = 0.080",
+            "DEFAULT_ACCELERATION_M_S2 = 0.200",
             "target_position = target_mm / 1000.0",
         ):
             self.assertIn(expected, guard_text)
@@ -430,7 +433,8 @@ class Azd3aEthercatConfigFileTests(unittest.TestCase):
             'SET_ZERO_TOPIC = "/motor5_position_controller/set_zero"',
             'MANUAL_STEP_TOPIC = "/motor5_position_controller/manual_step_deg"',
             'INTERFACE_NAME = "motor5_position"',
-            "MAX_ANGLE_DEG = 180.0",
+            "MAX_ANGLE_DEG = 45.0",
+            "DEFAULT_MIN_ANGLE_DEG = -180.0",
             "MAX_VELOCITY_RPM = 150.0",
             "MAX_ACCELERATION_RPM_S = 300.0",
             "self.origin = None",
@@ -455,9 +459,9 @@ class Azd3aEthercatConfigFileTests(unittest.TestCase):
             "MAX_CONFIGURED_ACCELERATION_M_S2 = 0.600",
             "MIN_TRAVEL_INCREMENT_M = 0.0000012",
             "DEFAULT_MIN_POSITION_M = 0.0",
-            "DEFAULT_MAX_POSITION_M = 0.400",
-            "DEFAULT_MAX_VELOCITY_M_S = 0.600",
-            "DEFAULT_MAX_ACCELERATION_M_S2 = 0.450",
+            "DEFAULT_MAX_POSITION_M = 0.250",
+            "DEFAULT_MAX_VELOCITY_M_S = 0.450",
+            "DEFAULT_MAX_ACCELERATION_M_S2 = 0.225",
             'PUBLIC_TOPIC = "/motor1_position_controller/commands"',
             'RAW_TOPIC = "/motor1_raw_position_controller/commands"',
             'LEGACY_PUBLIC_TOPIC = "/axis1_position_controller/commands"',

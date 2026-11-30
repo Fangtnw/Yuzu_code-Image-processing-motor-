@@ -58,6 +58,37 @@ encoder fault still cannot be resumed.
 
 ## Next investigation
 
+### 2026-11-04 code trace
+
+The active combined slave configuration maps physical Axis 3 actual position
+`0x7064` as signed `int32` with a factor of `2π/500000` radians/count. The
+Motor 6 guard multiplies the ROS radians by `500000/(2π)` and rounds, so this
+conversion is mathematically inverse. It also unwraps signed 32-bit rollover
+before checking the position delta. The reported 4817.142–4817.828 mm jumps
+correspond to about 17,997,000–18,000,000 counts. This is far below a 32-bit
+rollover and far above possible 5–10 ms motion. The repeated similar magnitude
+with both signs suggests two count baselines appearing alternately, though the
+source of the second value is unproven. It is a discontinuity, not gradual
+encoder drift or accumulation of the GUI's travel display.
+
+An isolated corrupt sample is already rejected without latching. The later
+`-4817.142 mm in 10 ms` alert came after the next sample was still far from
+the trusted baseline. Candidate causes to distinguish are a drive position
+reset/preset, incorrect or mixed PDO data, and a ROS feedback value that
+differs from the drive's raw `0x7064` value. The live Motor 6 status topic was
+not available during this review, and no ROS bag was found in `/tmp` or the
+project workspace. No cause is confirmed yet.
+
+The next discriminating capture is a ROS bag containing
+`/dynamic_joint_states` and `/yuzu/motor6/index_status` across one incident.
+Compare the guard's `previous_raw_counts` and `raw_counts` in
+`last_discontinuity` with consecutive `motor6_position` samples. If the ROS
+position jumps by the same counts, the fault is upstream of the guard. Then
+compare against a read-only EtherCAT SDO upload of `0x7064` on slave 0 while
+stopped; project instructions require stopping the ROS launch before SDO
+uploads. If the ROS value stays continuous while the guard alone reports a
+jump, revisit timestamp and state conversion in the guard.
+
 Before another production index, inspect the raw Motor 6 actual-position PDO
 and the `motor6_position` ROS state interface while stopped and during a
 small supervised jog. Compare consecutive raw counts, source timestamps,

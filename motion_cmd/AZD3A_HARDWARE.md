@@ -5,9 +5,11 @@ port assignments below are dated commissioning history and include earlier
 harness configurations.
 
 
-Current software speed caps (2026-10-22): M1 600 mm/s, M2 416 rpm,
+Current software speed caps (2026-11-10): M1 450 mm/s, M2 416 rpm,
 M3/M4 40 mm/s, M5 150 rpm, M6 60 output rpm (about 133.83 mm/s calibrated
 belt speed). The dated 80% tables below describe the earlier configuration.
+Motors 3/4 now use symmetric 200 mm/s² acceleration/deceleration, the DR28
+published maximum, reaching 40 mm/s in 0.2 s on sufficiently long moves.
 
 This records the physical devices connected during the one-drive bring-up.
 Model strings should be checked against the physical labels before scaling or
@@ -208,7 +210,7 @@ planning, not a failure to apply the configured speed limit.
   validation. The GUI range is 0..400 mm, while the assembly has a provisional
   lower-end zero that must be physically confirmed before full-stroke motion.
 - Motors 3 and 4 are set to 32 mm/s and 64 mm/s², each 80% of the DR28's
-  40 mm/s and 0.2 m/s² maximums. Project position guards remain 0..20 mm.
+  40 mm/s and 0.2 m/s² maximums. Project position guards are now 0..30 mm.
   Motor 3 is slave 0
   Axis 3 and Motor 4 is slave 1 Axis 1. Motor 3's scaling, direction, alarm-free
   stopping, and 2 mm round trip have been physically commissioned. The plugin
@@ -298,8 +300,10 @@ The earlier lower-end raw-1,999 zero and positive-up convention described
 below are historical commissioning settings. The new reference has not been
 validated by a powered downward move or by measuring the assembled stroke.
 Keep the mechanism clear and first verify a small positive target increases
-raw counts and physically moves downward. The 0..400 mm software range is the
-actuator catalog stroke, not a verified assembled-machine travel envelope.
+raw counts and physically moves downward. The actuator catalog stroke is
+0..400 mm; the integrated guard now defaults to 0..250 mm and can be adjusted
+from the GUI within that hardware envelope. The assembled-machine travel
+envelope still needs physical verification.
 
 Current hardware is an `AZM46AK` motor with a label stating that its parameters
 are set for `EZSM3LD040AZAK`. The actuator has a 12 mm lead, 400 mm stroke,

@@ -40,12 +40,16 @@ prints the input and both Step 1/2 targets without commanding hardware.
 Only after checking the calibration and a clear path, add `--step insert
 --execute`. The CLI requires fresh Motor 1 position and Operation Enabled
 status, a current position within 0.1 mm of the specified home pose, and a
-guarded target inside 0..400 mm. Confirm movement from feedback.
+guarded target inside the default 0..250 mm range. If the GUI has applied a
+different Motor 1 maximum, pass the same value with `--max-position-mm`.
+Confirm movement from feedback.
 
 ## Step 2: lift
 
-The Step 2 target is `q_lift_mm = q_insert_mm - lift_mm`, where `lift_mm` must
-be explicitly chosen in the documented 100..150 mm range for execution.
+The Step 2 input is an **upward travel distance**. The default is 155 mm, so
+`q_lift_mm = q_insert_mm - 155 mm`. The selected distance must be positive
+and move at least one encoder count. The calculated target must satisfy
+`home_encoder_mm <= q_lift_mm < q_insert_mm`.
 The CLI requires Motor 1 feedback at the calculated insertion target before
 it sends a lift. Reuse the same captured detector offset and calibration
 values for Steps 1 and 2; a fresh measurement from another fruit must not
@@ -79,10 +83,11 @@ ROS publisher checked for a subscriber before discovery completed; the CLI
 now waits up to five seconds for that subscriber. The retry reached the
 target. No Step 2 lift was commanded. For a later lift, reuse the captured
 `--y-offset-mm -30` rather than reading a new camera offset after Motor 1 has
-moved; choose the lift distance explicitly. The operator then requested a
-150.00 mm Step 2 lift. With both EtherCAT slaves OP and Motor 1 Operation
+moved. In that historical test, the operator requested a 150.00 mm upward
+travel. With both EtherCAT slaves OP and Motor 1 Operation
 Enabled, the script commanded `84.0000 mm` using that same captured offset.
-Feedback settled at `84.0048 mm`. This completed the Step 1/2 motion demo;
+Feedback settled at `84.0048 mm`. The current default is a 155 mm lift
+distance. This completed the historical Step 1/2 motion demo;
 the measured positions do not by themselves establish physical piercing
 depth or fruit handling quality.
 

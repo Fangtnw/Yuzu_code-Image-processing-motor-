@@ -7,6 +7,12 @@ from motor_controller.yuzu_motor1_reference import Motor1CameraReference
 
 
 class Motor1ReferenceTests(unittest.TestCase):
+    def test_lift_input_is_upward_distance_from_insertion(self):
+        targets = Motor1CameraReference().targets(-30, 155)
+        self.assertAlmostEqual(targets["insertion_target_mm"], 234.0, delta=0.0006)
+        self.assertAlmostEqual(targets["lift_target_mm"], 79.0, delta=0.0006)
+        self.assertEqual(targets["lift_distance_mm"], 155)
+
     def test_camera_offset_target_accounts_for_detector_inset(self):
         targets = Motor1CameraReference().targets(20, 120)
         self.assertAlmostEqual(targets["insertion_target_mm"], 184.0, delta=0.0006)
@@ -21,6 +27,13 @@ class Motor1ReferenceTests(unittest.TestCase):
             "insertion_target_mm"]
         self.assertAlmostEqual(extra, 216.0, delta=0.0006)
 
+    def test_signed_placement_correction_changes_insert_and_lift_targets(self):
+        targets = Motor1CameraReference(placement_offset_mm=-2.0).targets(-30, 150)
+        self.assertAlmostEqual(targets["insertion_target_mm"], 232.0, delta=0.0006)
+        self.assertAlmostEqual(targets["lift_target_mm"], 82.0, delta=0.0006)
+        with self.assertRaisesRegex(ValueError, "placement correction"):
+            Motor1CameraReference(placement_offset_mm=float("nan")).targets(-30)
+
     def test_camera_target_rejects_invalid_calibration_and_stroke(self):
         for kwargs, offset in (({"frame_center_position_mm": 0}, 10),
                                ({}, float("nan")),
@@ -30,8 +43,16 @@ class Motor1ReferenceTests(unittest.TestCase):
                 Motor1CameraReference(**kwargs).targets(offset)
 
     def test_rejects_invalid_lift(self):
+        self.assertAlmostEqual(Motor1CameraReference().targets(-30, 155)["lift_target_mm"],
+                               79.0, delta=0.0006)
+        self.assertAlmostEqual(Motor1CameraReference().targets(-30, 200)["lift_target_mm"],
+                               34.0, delta=0.0006)
         with self.assertRaises(ValueError):
-            Motor1CameraReference().targets(10, 151)
+            Motor1CameraReference().targets(-30, 235)
+        with self.assertRaises(ValueError):
+            Motor1CameraReference().targets(-30, 0)
+        with self.assertRaises(ValueError):
+            Motor1CameraReference().targets(-30, 0.00001)
 
 
 if __name__ == "__main__":

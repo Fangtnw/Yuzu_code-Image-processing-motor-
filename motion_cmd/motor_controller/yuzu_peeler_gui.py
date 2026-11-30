@@ -22,8 +22,9 @@ from std_msgs.msg import Empty, Float32, Float32MultiArray, Float64, Float64Mult
 from motor_controller.conveyor_index import NOMINAL_PITCH_MM, TRANSMISSION_RATIO, TRAVEL_CALIBRATION, OPERATING_MAX_RPM, OPERATING_SPEED_MM_S
 from motor_controller.motor5_gui_steps import stepped_motor5_target
 from motor_controller.yuzu_contour_feed import ContourFeedProfile
+from motor_controller.yuzu_contour_feed_preview import build_rows
 from motor_controller.yuzu_motor1_reference import Motor1CameraReference
-from motor_controller.yuzu_step3_plan import build_step3_actions
+from motor_controller.yuzu_step3_plan import MAX_SWEEP_SPEED_DEG_S, build_step3_actions
 
 
 MOTOR1_TOPIC = "/yuzu/motor1/target_position_mm"
@@ -41,24 +42,29 @@ MOTOR6_INDEX_TOPIC = "/yuzu/motor6/index_request"
 MOTOR6_STATUS_TOPIC = "/yuzu/motor6/index_status"
 AXIS1_MIN_MM = 0.0
 AXIS1_MAX_MM = 400.0
+AXIS1_DEFAULT_MAX_MM = 250.0
 AXIS1_INCREMENT_MM = 0.0012
 AXIS1_PARK_MM = 0.0
-AXIS1_VELOCITY_MM_S = 600.0
-AXIS1_ACCELERATION_MM_S2 = 450.0  # reaches 600 mm/s in 1.33 s on a long move
+AXIS1_VELOCITY_MM_S = 450.0
+AXIS1_ACCELERATION_MM_S2 = 225.0  # reaches 450 mm/s in 2 s on a long move
 AXIS2_GUI_MAX_RPM = 416.0  # 100% of the published Motor 2 output maximum
 AXIS2_ACCELERATION_RPM_S = 832.0  # reaches 416 rpm in 0.5 s
 MOTOR4_MIN_MM = 0.0
-MOTOR4_MAX_MM = 20.0
+MOTOR4_MAX_MM = 30.0
 MOTOR4_INCREMENT_MM = 0.0001
 MOTOR3_MIN_MM = 0.0
-MOTOR3_MAX_MM = 20.0
+MOTOR3_MAX_MM = 30.0
 MOTOR3_INCREMENT_MM = 0.0001
 MOTOR3_4_VELOCITY_MM_S = 40.0
-MOTOR3_ACCELERATION_MM_S2 = 80.0  # reaches 40 mm/s in 0.5 s
-MOTOR4_ACCELERATION_MM_S2 = 80.0
-MOTOR5_MAX_ANGLE_DEG = 180.0
+MOTOR3_4_MIN_VELOCITY_MM_S = 0.1
+MOTOR3_ACCELERATION_MM_S2 = 200.0  # reaches 40 mm/s in 0.2 s
+MOTOR4_ACCELERATION_MM_S2 = 200.0
+MOTOR5_HARD_ANGLE_DEG = 180.0
+MOTOR5_MAX_ANGLE_DEG = 45.0
+MOTOR5_DEFAULT_MIN_ANGLE_DEG = -180.0
 MOTOR5_HARDWARE_STEP_DEG = 0.0018
 MOTOR5_VELOCITY_RPM = 150.0
+MOTOR5_MANUAL_DEFAULT_RPM = 20.0
 MOTOR5_ACCELERATION_RPM_S = 300.0  # reaches 150 rpm in 0.5 s
 MOTOR6_GUI_MAX_RPM = OPERATING_MAX_RPM
 MOTOR6_ACCELERATION_RPM_S = 120.0  # reaches 60 rpm in 0.5 s
@@ -70,17 +76,19 @@ OPERATION_ENABLED_MASK = 0x006F
 OPERATION_ENABLED_VALUE = 0x0027
 
 
-def aligned_axis1_position_m(requested_mm: float) -> float:
+def aligned_axis1_position_m(requested_mm: float, maximum_mm: float = AXIS1_DEFAULT_MAX_MM) -> float:
     """Validate and align an operator position to one Axis 1 encoder count."""
     if not math.isfinite(requested_mm):
         raise ValueError("Motor 1 position must be a finite number")
-    if not AXIS1_MIN_MM <= requested_mm <= AXIS1_MAX_MM:
+    if not math.isfinite(maximum_mm) or not 0.0 < maximum_mm <= AXIS1_MAX_MM:
+        raise ValueError("Motor 1 maximum must be within 0..400 mm")
+    if not AXIS1_MIN_MM <= requested_mm <= maximum_mm:
         raise ValueError(
-            f"Motor 1 position must be at least {AXIS1_MIN_MM:.3f} mm and no more than {AXIS1_MAX_MM:.1f} mm"
+            f"Motor 1 position must be at least {AXIS1_MIN_MM:.3f} mm and no more than {maximum_mm:.1f} mm"
         )
     counts = round(requested_mm / AXIS1_INCREMENT_MM)
     aligned_mm = counts * AXIS1_INCREMENT_MM
-    if not AXIS1_MIN_MM <= aligned_mm <= AXIS1_MAX_MM:
+    if not AXIS1_MIN_MM <= aligned_mm <= maximum_mm:
         raise ValueError("Aligned Motor 1 position is outside the guarded range")
     return aligned_mm / 1000.0
 
@@ -116,7 +124,7 @@ def aligned_motor4_position_mm(requested_mm: float) -> float:
     if not math.isfinite(requested_mm):
         raise ValueError("Motor 4 position must be a finite number")
     if not MOTOR4_MIN_MM <= requested_mm <= MOTOR4_MAX_MM:
-        raise ValueError("Motor 4 position must be 0..20 mm")
+        raise ValueError(f"Motor 4 position must be 0..{MOTOR4_MAX_MM:g} mm")
     aligned_mm = round(requested_mm / MOTOR4_INCREMENT_MM) * MOTOR4_INCREMENT_MM
     if not MOTOR4_MIN_MM <= aligned_mm <= MOTOR4_MAX_MM:
         raise ValueError("Aligned Motor 4 position is outside the guarded range")
@@ -128,7 +136,7 @@ def aligned_motor3_position_mm(requested_mm: float) -> float:
     if not math.isfinite(requested_mm):
         raise ValueError("Motor 3 position must be a finite number")
     if not MOTOR3_MIN_MM <= requested_mm <= MOTOR3_MAX_MM:
-        raise ValueError("Motor 3 position must be 0..20 mm")
+        raise ValueError(f"Motor 3 position must be 0..{MOTOR3_MAX_MM:g} mm")
     aligned_mm = round(requested_mm / MOTOR3_INCREMENT_MM) * MOTOR3_INCREMENT_MM
     if not MOTOR3_MIN_MM <= aligned_mm <= MOTOR3_MAX_MM:
         raise ValueError("Aligned Motor 3 position is outside the guarded range")
@@ -150,11 +158,21 @@ class YuzuOperatorNode(Node):
     def __init__(self) -> None:
         super().__init__("yuzu_peeler_gui")
         self.motor1_publisher = self.create_publisher(Float64, MOTOR1_TOPIC, 10)
+        self.motor1_max_limit_publisher = self.create_publisher(
+            Float64, "/yuzu/motor1/set_max_position_mm", 10)
+        self.motor1_speed_publisher = self.create_publisher(
+            Float64, "/yuzu/motor1/set_max_velocity_mm_s", 10)
         self.motor2_publisher = self.create_publisher(Float64, MOTOR2_TOPIC, 10)
         self.motor2_profile_publisher = self.create_publisher(Float64MultiArray, MOTOR2_PROFILE_TOPIC, 10)
         self.motor3_publisher = self.create_publisher(Float64, MOTOR3_TOPIC, 10)
         self.motor4_publisher = self.create_publisher(Float64, MOTOR4_TOPIC, 10)
+        self.motor3_speed_publisher = self.create_publisher(Float64, "/yuzu/motor3/max_velocity_mm_s", 10)
+        self.motor4_speed_publisher = self.create_publisher(Float64, "/yuzu/motor4/max_velocity_mm_s", 10)
         self.motor5_publisher = self.create_publisher(Float64, MOTOR5_TOPIC, 10)
+        self.motor5_speed_publisher = self.create_publisher(
+            Float64, "/yuzu/motor5/max_velocity_deg_s", 10)
+        self.motor5_min_limit_publisher = self.create_publisher(
+            Float64, "/yuzu/motor5/set_min_angle_deg", 10)
         self.motor5_zero_publisher = self.create_publisher(Empty, MOTOR5_SET_ZERO_TOPIC, 10)
         self.motor5_manual_step_publisher = self.create_publisher(Float64, MOTOR5_MANUAL_STEP_TOPIC, 10)
         self.motor6_publisher = self.create_publisher(Empty, MOTOR6_TOPIC, 10)
@@ -164,6 +182,9 @@ class YuzuOperatorNode(Node):
         self.motor6_index_status_time = None
         self.create_subscription(String, MOTOR6_STATUS_TOPIC, self._motor6_index_status, 1)
         zero_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.create_subscription(Float64, "/yuzu/motor1/max_position_mm", self._motor1_max_limit, zero_qos)
+        self.create_subscription(Float64, "/yuzu/motor1/max_velocity_mm_s", self._motor1_speed, zero_qos)
+        self.create_subscription(Float64, "/yuzu/motor5/min_angle_deg", self._motor5_min_limit, zero_qos)
         self.create_subscription(Float64, MOTOR5_ZERO_POSITION_TOPIC, self._motor5_zero_position, zero_qos)
         self.create_subscription(JointState, "/joint_states", self._joint_state, 1)
         self.create_subscription(Float32, "/yuzu/y_offset_mm", self._camera_offset, 1)
@@ -172,6 +193,9 @@ class YuzuOperatorNode(Node):
             DynamicJointState, "/dynamic_joint_states", self._dynamic_joint_state, 1
         )
         self.axis1_position_m = None
+        self.motor1_max_limit_mm = None
+        self.motor1_speed_mm_s = None
+        self.motor5_min_limit_deg = None
         self.axis2_velocity_rad_s = None
         self.motor3_position_m = None
         self.motor4_position_m = None
@@ -192,6 +216,27 @@ class YuzuOperatorNode(Node):
         self.camera_offset_at = 0.0
         self.camera_contour = None
         self.camera_contour_at = 0.0
+
+    def _motor1_max_limit(self, message: Float64) -> None:
+        if math.isfinite(message.data) and 0.0 < message.data <= AXIS1_MAX_MM:
+            self.motor1_max_limit_mm = message.data
+
+    def _motor1_speed(self, message: Float64) -> None:
+        if math.isfinite(message.data) and 0.0 < message.data <= 600.0:
+            self.motor1_speed_mm_s = message.data
+
+    def _motor5_min_limit(self, message: Float64) -> None:
+        if math.isfinite(message.data) and -MOTOR5_HARD_ANGLE_DEG <= message.data <= 0.0:
+            self.motor5_min_limit_deg = message.data
+
+    def publish_motor1_max_limit(self, maximum_mm: float) -> None:
+        self.motor1_max_limit_publisher.publish(Float64(data=maximum_mm))
+
+    def publish_motor1_speed(self, speed_mm_s: float) -> None:
+        self.motor1_speed_publisher.publish(Float64(data=speed_mm_s))
+
+    def publish_motor5_min_limit(self, minimum_deg: float) -> None:
+        self.motor5_min_limit_publisher.publish(Float64(data=minimum_deg))
 
     def _camera_offset(self, message: Float32) -> None:
         if math.isfinite(message.data):
@@ -320,10 +365,17 @@ class YuzuOperatorNode(Node):
         message.data = position_mm
         self.motor4_publisher.publish(message)
 
+    def publish_slide_speed(self, motor: int, speed_mm_s: float) -> None:
+        publisher = {3: self.motor3_speed_publisher, 4: self.motor4_speed_publisher}[motor]
+        publisher.publish(Float64(data=speed_mm_s))
+
     def publish_motor5(self, angle_deg: float) -> None:
         message = Float64()
         message.data = angle_deg
         self.motor5_publisher.publish(message)
+
+    def publish_motor5_speed(self, rpm: float) -> None:
+        self.motor5_speed_publisher.publish(Float64(data=rpm * 6.0))
 
     def publish_motor5_manual_step(self, step_deg: float) -> None:
         message = Float64()
@@ -373,6 +425,8 @@ class YuzuOperatorGui:
         self.operation_process_step = None
         self.operation_contour_file = None
         self.operation_auto_running = False
+        self.operation_motor2_started = False
+        self.operation_motor2_started_at = None
         self.operation_capture_after = None
         self.operation_capture_deadline = None
         self.operation_conveyor_deadline = None
@@ -452,7 +506,7 @@ class YuzuOperatorGui:
         for column in range(3):
             panels.columnconfigure(column, weight=1, uniform="motor_panels")
         panels.rowconfigure(0, weight=1)
-        panels.rowconfigure(1, weight=1)
+        panels.rowconfigure(2, weight=1)
 
         self.step_buttons = {motor: [] for motor in range(1, 7)}
         self._build_motor1(panels)
@@ -461,6 +515,22 @@ class YuzuOperatorGui:
         self._build_motor4(panels)
         self._build_motor5(panels)
         self._build_motor6(panels)
+        paired_controls = ttk.LabelFrame(panels, text="Motors 3 + 4 together", padding=8)
+        paired_controls.grid(row=1, column=0, columnspan=3, sticky="ew", padx=4, pady=4)
+        self.motor34_move = ttk.Button(
+            paired_controls, text="Move Motor 3 + Motor 4 to entered targets",
+            command=self.move_motor3_and_motor4,
+        )
+        self.motor34_move.pack(fill="x")
+        paired_step_row = ttk.Frame(paired_controls)
+        paired_step_row.pack(fill="x", padx=4, pady=(2, 0))
+        ttk.Label(paired_step_row, text="Step Motors 3 + 4 together (uses each Step mm field)").pack(side="left")
+        self.motor34_step_buttons = []
+        for label, direction in (("Step −", -1), ("Step +", 1)):
+            button = ttk.Button(paired_step_row, text=label,
+                                command=lambda d=direction: self.step_motor3_and_motor4(d))
+            button.pack(side="right", padx=(4, 0))
+            self.motor34_step_buttons.append(button)
         self._build_operation_tab(operation_tab)
 
         self.details_visible = False
@@ -482,7 +552,7 @@ class YuzuOperatorGui:
     def _build_operation_tab(self, parent: ttk.Frame) -> None:
         ttk.Label(
             parent,
-            text="Run the full cycle with one button, or select a step for individual testing. After the conveyor stops, capture the visible fruit before Motor 1 pierces it. The saved contour is reused after lifting.",
+            text="Run the full cycle with one button, or select a step for individual testing. Capture saves only the camera offset and contour; Operator inputs are applied when each motion step starts.",
             style="Status.TLabel",
             wraplength=900,
         ).pack(anchor="w", pady=(0, 10))
@@ -495,23 +565,50 @@ class YuzuOperatorGui:
             ("Step 1 · Conveyor decel (rpm/s)", f"{MOTOR6_ACCELERATION_RPM_S:.1f}"),
             ("Camera frame Motor 1 encoder (mm)", "204.0"),
             ("Motor 1 home (mm)", "0.0"),
-            ("Motor 1 lift distance (mm)", "150.0"),
+            ("Motor 1 lift distance (mm)", "155.0"),
             ("Motor 1 extra allowance (mm)", "0.0"),
+            ("Motor 1 placement correction (mm, +down)", "0.0"),
             ("Fixed demo Y offset (mm)", "-30.0"),
             ("Fixed demo inset radius (mm)", "17.0"),
             ("Motor 3 center distance (mm)", "35.0"),
             ("Motor 4 center distance (mm)", "35.0"),
+            ("Motor 3 peel speed (mm/s)", "40.0"),
+            ("Motor 4 peel speed (mm/s)", "40.0"),
+            ("Motor 3 contour correction (mm, +in)", "0.0"),
+            ("Motor 4 contour correction (mm, +in)", "0.0"),
+            ("Motor 3 top/bottom offset (mm, +in)", "0.0"),
+            ("Motor 4 top/bottom offset (mm, +in)", "0.0"),
+            ("Top/bottom offset fade (deg, 0=point)", "5"),
+            ("Initial grip hold before sweep (s)", "0.0"),
+            ("Motor 2 speed (rpm)", "250.0"),
+            ("Motor 2 direction", "CCW"),
             ("Motor 5 sweep speed (deg/s)", "10.0"),
+            ("Motor 5 fade speed (deg/s)", "5.0"),
+            ("Motor 3/4 peel lag limit (mm)", "5.0"),
         )
         self.operation_entries = {}
         for row, (label, default) in enumerate(fields):
-            ttk.Label(settings, text=label).grid(row=row // 2, column=(row % 2) * 2, sticky="w", padx=4, pady=3)
-            entry = ttk.Entry(settings, width=12)
-            entry.insert(0, default)
+            display_label = (label + " · backend fixed" if label.startswith("Step 1 · Motor 6 positioning distance")
+                             else label)
+            ttk.Label(settings, text=display_label).grid(row=row // 2, column=(row % 2) * 2, sticky="w", padx=4, pady=3)
+            entry = (ttk.Combobox(settings, width=10, values=("CCW", "CW"), state="readonly")
+                     if label == "Motor 2 direction" else ttk.Entry(settings, width=12))
+            if label == "Motor 2 direction":
+                entry.set(default)
+            else:
+                entry.insert(0, default)
             if label.startswith("Step 1 · Motor 6"):
                 entry.configure(state="readonly")
             entry.grid(row=row // 2, column=(row % 2) * 2 + 1, sticky="e", padx=4, pady=3)
             self.operation_entries[label] = entry
+            if label in ("Motor 3 center distance (mm)", "Motor 4 center distance (mm)",
+                         "Motor 3 contour correction (mm, +in)",
+                         "Motor 4 contour correction (mm, +in)",
+                         "Motor 3 top/bottom offset (mm, +in)",
+                         "Motor 4 top/bottom offset (mm, +in)",
+                         "Top/bottom offset fade (deg, 0=point)"):
+                entry.bind("<KeyRelease>", self._refresh_operation_contour_plan)
+                entry.bind("<FocusOut>", self._refresh_operation_contour_plan)
         source_row = ttk.Frame(parent)
         source_row.pack(fill="x", pady=(0, 6))
         ttk.Label(source_row, text="Data source:").pack(side="left")
@@ -522,7 +619,7 @@ class YuzuOperatorGui:
         source_choice.pack(side="left", padx=8)
         self.operation_snapshot_text = tk.StringVar(value="No cycle snapshot captured")
         self.operation_capture_button = ttk.Button(source_row, text="Capture snapshot",
-                                                   command=self.operation_capture_snapshot)
+                                                   command=self.operation_capture_snapshot_manual)
         self.operation_capture_button.pack(side="left")
         ttk.Label(source_row, textvariable=self.operation_snapshot_text).pack(side="left", padx=10)
         steps = (
@@ -530,8 +627,10 @@ class YuzuOperatorGui:
             "2. Capture camera offset and 72-ray contour after conveyor stops",
             "3. Yuzu placement — Motor 1 pierce using saved offset",
             "4. Lift yuzu — Motor 1 rise by selected distance",
-            "5. Peel contour — Motors 3/4 feed while Motor 5 sweeps, then retract",
-            "6. Motor 1 return home",
+            "5. Rotate yuzu — Motor 2 selected direction",
+            "6. Peeler setup — verify Motor 5 at 0° and slides retracted",
+            "7. Peel contour — grip at 0°, sweep to −100°, return −90°, release, home",
+            "8. Motor 1 return home",
         )
         self.operation_steps = steps
         self.operation_step_index = 0
@@ -562,10 +661,121 @@ class YuzuOperatorGui:
         self.operation_full_button.pack(side="left", padx=8)
         ttk.Button(buttons, text="Reset sequence", command=self.operation_reset).pack(side="left", padx=8)
         ttk.Button(buttons, text="Stop motors", command=self.stop_rotary_motors).pack(side="right")
+        plan_frame = ttk.LabelFrame(parent, text="Saved contour peel plan · no motor commands", padding=8)
+        plan_frame.pack(fill="x", pady=(4, 10), before=step_list)
+        self.operation_contour_plan_status = tk.StringVar(value="Capture a snapshot to show the planned path.")
+        ttk.Label(plan_frame, textvariable=self.operation_contour_plan_status).pack(anchor="w", pady=(0, 4))
+        columns = ("phase", "motor5", "motor3_rays", "motor3_mm", "motor4_rays", "motor4_mm")
+        table_frame = ttk.Frame(plan_frame)
+        table_frame.pack(fill="x")
+        self.operation_contour_plan_tree = ttk.Treeview(table_frame, columns=columns,
+                                                        show="headings", height=6)
+        for name, heading, width in (
+                ("phase", "Phase", 100), ("motor5", "Motor 5 (°)", 90),
+                ("motor3_rays", "Motor 3 rays (°)", 135),
+                ("motor3_mm", "Motor 3 (mm)", 105),
+                ("motor4_rays", "Motor 4 rays (°)", 135),
+                ("motor4_mm", "Motor 4 (mm)", 105)):
+            self.operation_contour_plan_tree.heading(name, text=heading)
+            self.operation_contour_plan_tree.column(name, width=width, anchor="center", stretch=True)
+        plan_scroll = ttk.Scrollbar(table_frame, orient="vertical",
+                                    command=self.operation_contour_plan_tree.yview)
+        self.operation_contour_plan_tree.configure(yscrollcommand=plan_scroll.set)
+        self.operation_contour_plan_tree.pack(side="left", fill="x", expand=True)
+        plan_scroll.pack(side="right", fill="y")
+        equation_frame = ttk.LabelFrame(plan_frame, text="Motor 3/4 distance command")
+        equation_frame.pack(fill="x", pady=(8, 0))
+        for equation in (
+            "Sweep travel θ = −Motor 5 angle (θ = 0° at grip).",
+            "Motor 3 rays: 90° + θ and 90° − θ; Motor 4 rays: 270° + θ and 270° − θ (mod 360°).",
+            "Average radius r = [√(dx₁² + dy₁²) + √(dx₂² + dy₂²)] / 2.",
+            "Motor 3/4 target (mm) = center distance − (r + 3 mm camera inset)"
+            " + contour correction + top/bottom offset × fade.",
+            "Fade = max(0, 1 − |(−Motor 5 angle) − 90°| / fade angle);"
+            " at 0° fade, offset applies only at −90°."
+            " Peel depth is 0 mm.",
+        ):
+            ttk.Label(equation_frame, text=equation, wraplength=850,
+                      justify="left").pack(anchor="w", padx=6, pady=1)
         self._update_operation_step_text()
 
     def _operation_value(self, label: str) -> str:
         return self.operation_entries[label].get()
+
+    def _operation_contour_plan_rows(self):
+        """Calculate the displayed path from the saved contour and current inputs."""
+        contour = self.operation_snapshot["contour"]
+        motor3_center = float(self._operation_value("Motor 3 center distance (mm)"))
+        motor4_center = float(self._operation_value("Motor 4 center distance (mm)"))
+        motor3_offset = float(self._operation_value("Motor 3 contour correction (mm, +in)"))
+        motor4_offset = float(self._operation_value("Motor 4 contour correction (mm, +in)"))
+        motor3_grip = float(self._operation_value("Motor 3 top/bottom offset (mm, +in)"))
+        motor4_grip = float(self._operation_value("Motor 4 top/bottom offset (mm, +in)"))
+        fade = int(self._operation_value("Top/bottom offset fade (deg, 0=point)"))
+        options = dict(motor3_offset_mm=motor3_offset, motor4_offset_mm=motor4_offset)
+        actions = build_step3_actions(
+            contour, motor3_center, motor4_center, **options,
+            motor3_initial_grip_offset_mm=motor3_grip,
+            motor4_initial_grip_offset_mm=motor4_grip,
+            initial_grip_fade_deg=fade)
+        feed_rows = build_rows(contour, motor3_center, motor4_center, **options)
+        feed_by_angle = {feed["motor5_deg"]: feed for feed in feed_rows}
+        rows = [("Setup", f"{actions[0].motor5_deg:+.0f}", "—", "0.0000", "—", "0.0000")]
+        start_feed = feed_by_angle[0.0]
+        rows.append(("Initial grip", "+0",
+                     f"{start_feed['motor3_contour_angle_deg']:.0f}/{start_feed['motor3_mirror_angle_deg']:.0f}",
+                     f"{actions[1].motor3_mm:.4f}",
+                     f"{start_feed['motor4_contour_angle_deg']:.0f}/{start_feed['motor4_mirror_angle_deg']:.0f}",
+                     f"{actions[1].motor4_mm:.4f}"))
+        for action in actions[2:-3]:
+            feed = feed_by_angle[action.motor5_deg]
+            if action.motor5_deg != feed["motor5_deg"]:
+                raise ValueError("Contour preview does not match the command plan")
+            rows.append(("Feed start" if action.phase == "feed_start" else "Peel",
+                         f"{action.motor5_deg:+.0f}",
+                         f"{feed['motor3_contour_angle_deg']:.0f}/{feed['motor3_mirror_angle_deg']:.0f}",
+                         f"{action.motor3_mm:.4f}",
+                         f"{feed['motor4_contour_angle_deg']:.0f}/{feed['motor4_mirror_angle_deg']:.0f}",
+                         f"{action.motor4_mm:.4f}"))
+        rows.extend((("Return to release", f"{actions[-3].motor5_deg:+.0f}", "—",
+                      f"{actions[-3].motor3_mm:.4f}", "—", f"{actions[-3].motor4_mm:.4f}"),
+                     ("Retract", f"{actions[-2].motor5_deg:+.0f}", "—", "0.0000", "—", "0.0000"),
+                     ("Return home", f"{actions[-1].motor5_deg:+.0f}", "—", "0.0000", "—", "0.0000")))
+        return tuple(rows)
+
+    def _refresh_operation_contour_plan(self, _event=None) -> None:
+        tree = getattr(self, "operation_contour_plan_tree", None)
+        if tree is None:
+            return
+        existing = tree.get_children()
+        if existing:
+            tree.delete(*existing)
+        if self.operation_snapshot is None:
+            self.operation_contour_plan_status.set("Capture a snapshot to show the planned path.")
+            return
+        try:
+            rows = self._operation_contour_plan_rows()
+        except (ValueError, TypeError, KeyError) as error:
+            self.operation_contour_plan_status.set(f"Plan unavailable: {error}")
+            return
+        for row in rows:
+            tree.insert("", "end", values=row)
+        self.operation_contour_plan_status.set(
+            f"{self.operation_snapshot['source']} snapshot: grip at 0° and 20 contour feed targets, "
+            "then return to −90°, retract, and return home. Editing blade inputs updates this preview.")
+
+    def _motor1_max_mm(self) -> float:
+        return getattr(self.node, "motor1_max_limit_mm", None) or AXIS1_DEFAULT_MAX_MM
+
+    def _motor5_min_deg(self) -> float:
+        value = getattr(self.node, "motor5_min_limit_deg", None)
+        return MOTOR5_DEFAULT_MIN_ANGLE_DEG if value is None else value
+
+    def _validate_motor1_targets(self, targets: dict) -> None:
+        limit = self._motor1_max_mm()
+        for name in ("home_position_mm", "insertion_target_mm", "lift_target_mm"):
+            if targets[name] > limit + 1e-6:
+                raise ValueError(f"Motor 1 {name} {targets[name]:.3f} mm exceeds applied {limit:g} mm maximum")
 
     def _set_entry_value(self, entry: ttk.Entry, value: str) -> None:
         entry.delete(0, tk.END)
@@ -610,23 +820,12 @@ class YuzuOperatorGui:
                                 for value in (angle, radius * math.sin(math.radians(angle)),
                                               radius * math.cos(math.radians(angle))))
                 source = "fixed demo"
-            reference = self._operation_reference()
-            reference.targets(offset, float(self._operation_value("Motor 1 lift distance (mm)")))
-            motor3_center = float(self._operation_value("Motor 3 center distance (mm)"))
-            motor4_center = float(self._operation_value("Motor 4 center distance (mm)"))
-            sweep_speed = float(self._operation_value("Motor 5 sweep speed (deg/s)"))
-            if not 1.0 <= sweep_speed <= 30.0:
-                raise ValueError("Motor 5 sweep speed must be 1..30 deg/s")
-            build_step3_actions(contour, motor3_center, motor4_center)
+            ContourFeedProfile(contour)
             self.operation_snapshot = {"source": source, "offset": offset,
-                                       "contour": tuple(contour), "captured_at": time.monotonic(),
-                                       "motor1_reference": reference,
-                                       "lift_mm": float(self._operation_value("Motor 1 lift distance (mm)")),
-                                       "motor3_center": motor3_center,
-                                       "motor4_center": motor4_center,
-                                       "sweep_speed": sweep_speed}
+                                       "contour": tuple(contour), "captured_at": time.monotonic()}
+            self._refresh_operation_contour_plan()
             self.operation_snapshot_text.set(f"Saved {source}: Y {offset:+.2f} mm, 72 rays")
-            self.status_text.set("Cycle snapshot captured; this offset and contour will be reused after lift.")
+            self.status_text.set("Camera offset and contour saved; motion inputs will be read when each step starts.")
             return True
         except (ValueError, TypeError) as error:
             self.operation_snapshot_error = str(error)
@@ -634,11 +833,26 @@ class YuzuOperatorGui:
                 messagebox.showerror("Snapshot unavailable", str(error))
             return False
 
+    def operation_capture_snapshot_manual(self) -> None:
+        if (self.operation_auto_running or self.operation_process is not None
+                or self.motor6_pending or self.operation_conveyor_request
+                or self.axis2_running):
+            self.status_text.set("Wait for the active operation before capturing a snapshot.")
+            return
+        if self.operation_conveyor_target is not None and not self._operation_conveyor_target_stopped():
+            self.status_text.set("Wait for the conveyor to reach its stopped target before capturing.")
+            return
+        if self.operation_capture_snapshot() and self.operation_step_index < 2:
+            self.operation_step_index = 2
+            self.operation_selected_step.set(self.operation_steps[2])
+            self._update_operation_step_text()
+
     def _operation_reference(self) -> Motor1CameraReference:
         return Motor1CameraReference(
             frame_center_position_mm=float(self._operation_value("Camera frame Motor 1 encoder (mm)")),
             home_position_mm=float(self._operation_value("Motor 1 home (mm)")),
             allowance_mm=float(self._operation_value("Motor 1 extra allowance (mm)")),
+            placement_offset_mm=float(self._operation_value("Motor 1 placement correction (mm, +down)")),
         )
 
     def _operation_start_process(self, command: list[str], step: int, advance: bool) -> None:
@@ -654,13 +868,16 @@ class YuzuOperatorGui:
         if self.operation_auto_running or self.operation_process is not None or self.motor6_pending:
             self.status_text.set("Wait for the current operation before starting a full sequence.")
             return
-        if not all(self._operation_step_ready(step) for step in (0, 2, 4)):
-            messagebox.showerror("Sequence not ready", "Motors 1, 3, 4, 5 and 6 need fresh enabled feedback.")
+        if not all(self._operation_step_ready(step) for step in (0, 2, 4, 5)):
+            messagebox.showerror("Sequence not ready", "Motors 1, 2, 3, 4, 5 and 6 need fresh enabled feedback.")
+            return
+        if self.axis2_running:
+            messagebox.showerror("Sequence not ready", "Stop Motor 2 before starting a full sequence.")
             return
         try:
             home_mm = float(self._operation_value("Motor 1 home (mm)"))
-            self._operation_reference().targets(
-                0.0, float(self._operation_value("Motor 1 lift distance (mm)")))
+            self._validate_motor1_targets(self._operation_reference().targets(
+                0.0, float(self._operation_value("Motor 1 lift distance (mm)"))))
             positions = (self.node.axis1_position_m, self.node.motor3_position_m,
                          self.node.motor4_position_m, self.node.motor5_position_rad,
                          self.node.motor5_zero_position_rad)
@@ -687,6 +904,8 @@ class YuzuOperatorGui:
         self.operation_capture_deadline = None
         self.operation_conveyor_deadline = time.monotonic() + 30.0
         self.operation_auto_running = True
+        self.operation_motor2_started = False
+        self.operation_motor2_started_at = None
         self._update_operation_step_text()
         self._operation_run_step(0, True)
         if self.operation_conveyor_request is None:
@@ -694,6 +913,9 @@ class YuzuOperatorGui:
 
     def _stop_full_sequence(self, reason: str) -> None:
         self.operation_auto_running = False
+        if self.operation_process is not None and self.operation_process.poll() is None:
+            self.operation_process.send_signal(signal.SIGINT)
+        self._stop_operation_motor2()
         self.operation_capture_after = None
         self.operation_capture_deadline = None
         self.operation_conveyor_deadline = None
@@ -712,6 +934,17 @@ class YuzuOperatorGui:
             self.operation_auto_running = False
             self.status_text.set("Full sequence complete; all commanded steps confirmed by feedback.")
             return
+        if step in (5, 6) and self.operation_motor2_started:
+            if not self.axis2_running or not self._operation_step_ready(4):
+                self._stop_full_sequence("Motor 2 stopped or lost enabled feedback before peeling")
+                return
+            measured = self.node.axis2_velocity_rad_s
+            target = abs(self.axis2_command_rpm)
+            direction = math.copysign(1.0, self.axis2_command_rpm)
+            if measured is None or measured * 30.0 / math.pi * direction < target * 0.9:
+                if time.monotonic() - self.operation_motor2_started_at > 3.0:
+                    self._stop_full_sequence("Motor 2 did not reach rotation speed before peeler setup/peeling")
+                return
         if step == 1:
             if not self._operation_conveyor_ready():
                 status = self.node.motor6_index_status
@@ -742,24 +975,27 @@ class YuzuOperatorGui:
             self._update_operation_step_text()
             return
         self._operation_run_step(step, True)
-        if self.operation_process is None:
+        if self.operation_process is None and self.operation_step_index == step:
             self._stop_full_sequence("Step did not start; check the operation message")
 
     def _operation_step_ready(self, step: int) -> bool:
-        motors = {0: (6,), 1: (), 2: (1,), 3: (1,), 4: (3, 4, 5), 5: (1,)}[step]
+        motors = {0: (6,), 1: (), 2: (1,), 3: (1,), 4: (2,),
+                  5: (3, 4, 5), 6: (2, 3, 4, 5), 7: (1,)}[step]
         return all(self.node.feedback_is_fresh_for(f"motor{motor}")
                    and self.node.drive_status[f"motor{motor}"] is not None
                    and (self.node.drive_status[f"motor{motor}"] & OPERATION_ENABLED_MASK)
                    == OPERATION_ENABLED_VALUE for motor in motors)
 
     def operation_reset(self) -> None:
-        if self.operation_auto_running or self.operation_process is not None or self.operation_conveyor_request:
+        if (self.operation_auto_running or self.operation_process is not None
+                or self.operation_conveyor_request or self.operation_motor2_started):
             self.status_text.set("Wait for the active operation to finish before resetting.")
             return
         self.operation_conveyor_request = None
         self.operation_conveyor_target = None
         self.operation_snapshot = None
         self.operation_snapshot_text.set("No cycle snapshot captured")
+        self._refresh_operation_contour_plan()
         self.operation_step_index = 0
         self._update_operation_step_text()
         self.status_text.set("Operation sequence reset; no motion command was sent.")
@@ -801,7 +1037,7 @@ class YuzuOperatorGui:
                     self.operation_step_index = 2
                     self._update_operation_step_text()
             return
-        if self.operation_snapshot is None:
+        if self.operation_snapshot is None and step not in (5, 7):
             if self.operation_data_source.get() == "Fixed demo values":
                 if not self.operation_capture_snapshot():
                     return
@@ -809,12 +1045,14 @@ class YuzuOperatorGui:
                 messagebox.showerror("No cycle snapshot", "Capture the visible fruit before lifting, or select fixed demo values.")
                 return
         try:
-            if step in (2, 3, 5):
-                offset = self.operation_snapshot["offset"]
-                lift = self.operation_snapshot["lift_mm"]
-                reference = self.operation_snapshot["motor1_reference"]
+            if step in (2, 3, 7):
+                offset = self.operation_snapshot["offset"] if self.operation_snapshot is not None else 0.0
+                lift = float(self._operation_value("Motor 1 lift distance (mm)"))
+                reference = (self.operation_snapshot.get("placement_reference")
+                             if step == 3 and self.operation_snapshot is not None else None) or self._operation_reference()
                 targets = reference.targets(offset, lift)
-                part = {2: "insert", 3: "lift", 5: "home"}[step]
+                self._validate_motor1_targets(targets)
+                part = {2: "insert", 3: "lift", 7: "home"}[step]
                 if part in ("insert", "lift"):
                     expected = (targets["home_position_mm"] if part == "insert"
                                 else targets["insertion_target_mm"])
@@ -828,22 +1066,90 @@ class YuzuOperatorGui:
                 command = [sys.executable, "-u", "-m", "motor_controller.yuzu_motor1_reference_cli",
                            "--y-offset-mm", str(offset), "--frame-center-mm", str(reference.frame_center_position_mm),
                            "--home-mm", str(reference.home_position_mm), "--allowance-mm", str(reference.allowance_mm),
-                           "--lift-mm", str(lift), "--step", part, "--execute"]
+                           "--placement-offset-mm", str(reference.placement_offset_mm),
+                           "--lift-mm", str(lift), "--max-position-mm", str(self._motor1_max_mm()),
+                           "--step", part, "--execute"]
+                if step == 2:
+                    self.operation_snapshot["placement_reference"] = reference
+                    self.operation_snapshot["insertion_target_mm"] = targets["insertion_target_mm"]
             elif step == 4:
-                motor3_center = self.operation_snapshot["motor3_center"]
-                motor4_center = self.operation_snapshot["motor4_center"]
-                speed = self.operation_snapshot["sweep_speed"]
-                if not 1.0 <= speed <= 30.0:
-                    raise ValueError("Motor 5 sweep speed must be 1..30 deg/s")
-                build_step3_actions(self.operation_snapshot["contour"], motor3_center, motor4_center)
+                if self.axis2_running:
+                    raise ValueError("Motor 2 is already rotating; stop it before starting this step")
+                if self.node.motor2_publisher.get_subscription_count() == 0:
+                    raise ValueError("Motor 2 guarded backend is not running")
+                rpm = checked_axis2_rpm(float(self._operation_value("Motor 2 speed (rpm)")))
+                if rpm <= 0.0:
+                    raise ValueError("Motor 2 rotation speed must be greater than zero")
+                direction = self._operation_value("Motor 2 direction")
+                if direction not in ("CCW", "CW"):
+                    raise ValueError("Motor 2 direction must be CCW or CW")
+                acceleration, deceleration = checked_rotary_ramp(
+                    float(self.axis2_accel_entry.get()), float(self.axis2_decel_entry.get()),
+                    AXIS2_ACCELERATION_RPM_S, rpm)
+                self.axis2_command_rpm = -rpm if direction == "CW" else rpm
+                self.axis2_running = True
+                self.operation_motor2_started = True
+                self.operation_motor2_started_at = time.monotonic()
+                self.node.publish_axis2_profile(self.axis2_command_rpm, acceleration, deceleration)
+                if advance or step >= self.operation_step_index:
+                    self.operation_step_index = step + 1
+                    self._update_operation_step_text()
+                self.status_text.set(f"Motor 2 {direction} rotation requested at {rpm:.1f} rpm; watchdog active.")
+                return
+            elif step == 5:
+                command = [sys.executable, "-u", "-m", "motor_controller.yuzu_step3_sequence",
+                           "--phase", "setup", "--execute"]
+            elif step == 6:
+                if self._motor5_min_deg() > -100.0:
+                    raise ValueError("Motor 5 CCW limit must be at or below −100° for this peel path")
+                motor3_center = float(self._operation_value("Motor 3 center distance (mm)"))
+                motor4_center = float(self._operation_value("Motor 4 center distance (mm)"))
+                motor3_speed = float(self._operation_value("Motor 3 peel speed (mm/s)"))
+                motor4_speed = float(self._operation_value("Motor 4 peel speed (mm/s)"))
+                if not all(math.isfinite(speed) and MOTOR3_4_MIN_VELOCITY_MM_S <= speed <= MOTOR3_4_VELOCITY_MM_S
+                           for speed in (motor3_speed, motor4_speed)):
+                    raise ValueError("Motor 3/4 peel speeds must be 0.1..40 mm/s")
+                motor3_offset = float(self._operation_value("Motor 3 contour correction (mm, +in)"))
+                motor4_offset = float(self._operation_value("Motor 4 contour correction (mm, +in)"))
+                motor3_grip = float(self._operation_value("Motor 3 top/bottom offset (mm, +in)"))
+                motor4_grip = float(self._operation_value("Motor 4 top/bottom offset (mm, +in)"))
+                fade = int(self._operation_value("Top/bottom offset fade (deg, 0=point)"))
+                grip_hold_s = float(self._operation_value("Initial grip hold before sweep (s)"))
+                if not math.isfinite(grip_hold_s) or not 0.0 <= grip_hold_s <= 30.0:
+                    raise ValueError("Initial grip hold must be 0..30 seconds")
+                speed = float(self._operation_value("Motor 5 sweep speed (deg/s)"))
+                if not 1.0 <= speed <= MAX_SWEEP_SPEED_DEG_S:
+                    raise ValueError(f"Motor 5 sweep speed must be 1..{MAX_SWEEP_SPEED_DEG_S:g} deg/s")
+                fade_speed = float(self._operation_value("Motor 5 fade speed (deg/s)"))
+                if not math.isfinite(fade_speed) or not 1.0 <= fade_speed <= speed:
+                    raise ValueError("Motor 5 fade speed must be 1..normal sweep speed")
+                lag_limit_mm = float(self._operation_value("Motor 3/4 peel lag limit (mm)"))
+                if not math.isfinite(lag_limit_mm) or not 0.1 <= lag_limit_mm <= 10.0:
+                    raise ValueError("Motor 3/4 peel lag limit must be 0.1..10 mm")
+                build_step3_actions(self.operation_snapshot["contour"], motor3_center, motor4_center,
+                                    motor3_offset_mm=motor3_offset,
+                                    motor4_offset_mm=motor4_offset,
+                                    motor3_initial_grip_offset_mm=motor3_grip,
+                                    motor4_initial_grip_offset_mm=motor4_grip,
+                                    initial_grip_fade_deg=fade)
                 with tempfile.NamedTemporaryFile("w", suffix=".json", prefix="yuzu_contour_",
                                                  delete=False) as handle:
                     json.dump(self.operation_snapshot["contour"], handle)
                     self.operation_contour_file = handle.name
                 command = [sys.executable, "-u", "-m", "motor_controller.yuzu_step3_sequence",
-                           "--contour-file", self.operation_contour_file,
+                           "--phase", "peel", "--contour-file", self.operation_contour_file,
                            "--motor3-center-mm", str(motor3_center),
                            "--motor4-center-mm", str(motor4_center),
+                           "--motor3-speed-mm-s", str(motor3_speed),
+                           "--motor4-speed-mm-s", str(motor4_speed),
+                           "--motor3-offset-mm", str(motor3_offset),
+                           "--motor4-offset-mm", str(motor4_offset),
+                           "--motor3-top-bottom-offset-mm", str(motor3_grip),
+                           "--motor4-top-bottom-offset-mm", str(motor4_grip),
+                           "--top-bottom-fade-deg", str(fade),
+                           "--initial-grip-hold-s", str(grip_hold_s),
+                           "--contour-lag-limit-mm", str(lag_limit_mm),
+                           "--fade-sweep-speed-deg-s", str(fade_speed),
                            "--sweep-speed-deg-s", str(speed), "--execute"]
             else:
                 return
@@ -858,17 +1164,44 @@ class YuzuOperatorGui:
             self.status_text.set(f"Operation rejected: {error}")
             messagebox.showerror("Operation rejected", str(error))
 
+    def _stop_operation_motor2(self) -> None:
+        if self.operation_motor2_started:
+            self.operation_motor2_started = False
+            self.operation_motor2_started_at = None
+            self.axis2_running = False
+            self.axis2_command_rpm = 0.0
+            for _ in range(5):
+                self.node.publish_axis2(0.0)
+
     def _build_motor1(self, parent: ttk.Frame) -> None:
         frame = ttk.LabelFrame(parent, text="Motor 1 — Vertical position", padding=12)
         frame.grid(row=0, column=0, sticky="nsew", padx=4, pady=4)
-        ttk.Label(frame, text="Top home = 0 mm · larger targets lower the slider · range 0–400 mm").pack(anchor="w")
+        ttk.Label(frame, text="Top home = 0 mm · larger targets lower the slider · hardware range 0–400 mm").pack(anchor="w")
+        limit_row = ttk.Frame(frame)
+        limit_row.pack(fill="x", pady=(4, 0))
+        ttk.Label(limit_row, text="Max down (mm)").pack(side="left")
+        self.axis1_max_entry = ttk.Entry(limit_row, width=10)
+        self.axis1_max_entry.insert(0, f"{AXIS1_DEFAULT_MAX_MM:g}")
+        self.axis1_max_entry.pack(side="left", padx=6)
+        self.axis1_limit_apply = ttk.Button(limit_row, text="Apply limit", command=self.apply_motor1_limit)
+        self.axis1_limit_apply.pack(side="left")
+        self.axis1_limit_status = tk.StringVar(value=f"Applied: {AXIS1_DEFAULT_MAX_MM:g} mm default")
+        ttk.Label(frame, textvariable=self.axis1_limit_status).pack(anchor="w")
+        speed_row = ttk.Frame(frame)
+        speed_row.pack(fill="x", pady=(4, 0))
+        ttk.Label(speed_row, text="Speed cap (mm/s)").pack(side="left")
+        self.axis1_speed_entry = ttk.Entry(speed_row, width=10)
+        self.axis1_speed_entry.insert(0, f"{AXIS1_VELOCITY_MM_S:g}")
+        self.axis1_speed_entry.pack(side="left", padx=6)
+        self.axis1_speed_apply = ttk.Button(speed_row, text="Apply speed",
+                                            command=self.apply_motor1_speed)
+        self.axis1_speed_apply.pack(side="left")
+        self.axis1_speed_status = tk.StringVar(value=f"Default: {AXIS1_VELOCITY_MM_S:g} mm/s")
+        ttk.Label(frame, textvariable=self.axis1_speed_status).pack(anchor="w")
         ttk.Label(frame, text="Step size: 0.0012 mm hardware count · default 1 mm").pack(anchor="w")
         ttk.Label(
             frame,
-            text=(
-                f"Speed: {AXIS1_VELOCITY_MM_S:.0f} mm/s · "
-                f"accel/decel: {AXIS1_ACCELERATION_MM_S2:.0f} mm/s²"
-            ),
+            text=f"Accel/decel: {AXIS1_ACCELERATION_MM_S2:.0f} mm/s² · speed range >0..600 mm/s",
         ).pack(anchor="w")
         self.axis1_feedback = tk.StringVar(value="Feedback: —")
         ttk.Label(frame, textvariable=self.axis1_feedback, style="Status.TLabel").pack(
@@ -896,7 +1229,7 @@ class YuzuOperatorGui:
 
     def _build_motor2(self, parent: ttk.Frame) -> None:
         frame = ttk.LabelFrame(parent, text="Motor 2 — Yuzu rotation", padding=12)
-        frame.grid(row=1, column=0, sticky="nsew", padx=4, pady=4)
+        frame.grid(row=2, column=0, sticky="nsew", padx=4, pady=4)
         ttk.Label(frame, text=f"Operating speed cap: {AXIS2_GUI_MAX_RPM:.1f} rpm").pack(anchor="w")
         ttk.Label(frame, text="Acc/dec: 832 rpm/s at speed cap · 0.5 s ramp (adjustable, guarded)").pack(anchor="w")
         self.axis2_feedback = tk.StringVar(value="Feedback: —")
@@ -907,7 +1240,7 @@ class YuzuOperatorGui:
         row.pack(fill="x")
         ttk.Label(row, text="Speed (rpm)").pack(side="left")
         self.axis2_entry = ttk.Entry(row, width=12)
-        self.axis2_entry.insert(0, "374.4")
+        self.axis2_entry.insert(0, "250.0")
         self.axis2_entry.pack(side="right")
         profile = ttk.Frame(frame)
         profile.pack(fill="x", pady=(4, 0))
@@ -918,14 +1251,14 @@ class YuzuOperatorGui:
         self.axis2_decel_entry = ttk.Entry(profile, width=7)
         self.axis2_decel_entry.insert(0, f"{AXIS2_ACCELERATION_RPM_S:.1f}")
         self.axis2_decel_entry.pack(side="right")
-        self.axis2_direction = tk.IntVar(value=1)
+        self.axis2_direction = tk.IntVar(value=-1)
         directions = ttk.Frame(frame)
         directions.pack(fill="x", pady=(8, 4))
         ttk.Radiobutton(
-            directions, text="CW (+)", variable=self.axis2_direction, value=1
+            directions, text="CW (−)", variable=self.axis2_direction, value=-1
         ).pack(side="left")
         ttk.Radiobutton(
-            directions, text="CCW (−)", variable=self.axis2_direction, value=-1
+            directions, text="CCW (+)", variable=self.axis2_direction, value=1
         ).pack(side="right")
         self.axis2_start = ttk.Button(frame, text="Start Motor 2", command=self.start_axis2)
         self.axis2_start.pack(fill="x", pady=(8, 6))
@@ -935,8 +1268,17 @@ class YuzuOperatorGui:
     def _build_motor4(self, parent: ttk.Frame) -> None:
         frame = ttk.LabelFrame(parent, text="Motor 4 — Peeling depth · slave 1 / Axis 1", padding=12)
         frame.grid(row=0, column=2, sticky="nsew", padx=4, pady=4)
-        ttk.Label(frame, text="Limits: 0–20 mm absolute").pack(anchor="w")
+        ttk.Label(frame, text=f"Limits: 0–{MOTOR4_MAX_MM:g} mm absolute").pack(anchor="w")
         ttk.Label(frame, text="Step size: 0.0001 mm hardware count · default 1 mm").pack(anchor="w")
+        ttk.Label(frame, text="Speed range: 0.1–40 mm/s · accel/decel 200 mm/s²").pack(anchor="w")
+        speed_row = ttk.Frame(frame); speed_row.pack(fill="x", pady=(4, 0))
+        ttk.Label(speed_row, text="Speed (mm/s)").pack(side="left")
+        self.motor4_speed_entry = ttk.Entry(speed_row, width=10)
+        self.motor4_speed_entry.insert(0, "40.0")
+        self.motor4_speed_entry.pack(side="right")
+        self.motor4_speed_apply = ttk.Button(frame, text="Apply Motor 4 speed",
+                                              command=lambda: self.apply_slide_speed(4))
+        self.motor4_speed_apply.pack(fill="x", pady=(2, 4))
         ttk.Label(frame, text="Move only after confirming the mechanism is clear").pack(anchor="w")
         self.motor4_feedback = tk.StringVar(value="Feedback: —")
         ttk.Label(frame, textvariable=self.motor4_feedback, style="Status.TLabel").pack(
@@ -964,7 +1306,7 @@ class YuzuOperatorGui:
 
     def _build_motor6(self, parent: ttk.Frame) -> None:
         frame = ttk.LabelFrame(parent, text="Motor 6 — Conveyor", padding=12)
-        frame.grid(row=1, column=2, sticky="nsew", padx=4, pady=4)
+        frame.grid(row=2, column=2, sticky="nsew", padx=4, pady=4)
         ttk.Label(frame, text=f"Operating belt-speed cap: {MOTOR6_GUI_MAX_MM_S:.1f} mm/s ({MOTOR6_GUI_MAX_RPM:.0f} rpm)").pack(anchor="w")
         ttk.Label(frame, text="Indexed steps from a fixed reference · first step captures start").pack(anchor="w")
         ttk.Label(frame, text="+ direction: verified forward · use controlled stop").pack(anchor="w")
@@ -1035,16 +1377,38 @@ class YuzuOperatorGui:
 
     def _build_motor5(self, parent: ttk.Frame) -> None:
         frame = ttk.LabelFrame(parent, text="Motor 5 — Peeler index", padding=12)
-        frame.grid(row=1, column=1, sticky="nsew", padx=4, pady=4)
-        ttk.Label(frame, text="Limits: ±180° after zero is captured").pack(anchor="w")
-        ttk.Label(frame, text=f"Step size: 0.0018° hardware count · speed {MOTOR5_VELOCITY_RPM:.0f} rpm").pack(anchor="w")
+        frame.grid(row=2, column=1, sticky="nsew", padx=4, pady=4)
+        ttk.Label(frame, text="Guarded range after zero: adjustable CCW minimum to +45° CW").pack(anchor="w")
+        limit_row = ttk.Frame(frame)
+        limit_row.pack(fill="x", pady=(4, 0))
+        ttk.Label(limit_row, text="Min CCW (deg)").pack(side="left")
+        self.motor5_min_entry = ttk.Entry(limit_row, width=10)
+        self.motor5_min_entry.insert(0, f"{MOTOR5_DEFAULT_MIN_ANGLE_DEG:g}")
+        self.motor5_min_entry.pack(side="left", padx=6)
+        self.motor5_limit_apply = ttk.Button(limit_row, text="Apply limit", command=self.apply_motor5_limit)
+        self.motor5_limit_apply.pack(side="left")
+        self.motor5_limit_status = tk.StringVar(value=f"Applied: {MOTOR5_DEFAULT_MIN_ANGLE_DEG:g}° default")
+        ttk.Label(frame, textvariable=self.motor5_limit_status).pack(anchor="w")
+        ttk.Label(frame, text=f"Step size: 0.0018° hardware count · max speed {MOTOR5_VELOCITY_RPM:.0f} rpm").pack(anchor="w")
+        speed_row = ttk.Frame(frame)
+        speed_row.pack(fill="x", pady=(4, 0))
+        ttk.Label(speed_row, text="Manual speed (rpm)").pack(side="left")
+        self.motor5_speed_entry = ttk.Entry(speed_row, width=10)
+        self.motor5_speed_entry.insert(0, f"{MOTOR5_MANUAL_DEFAULT_RPM:g}")
+        self.motor5_speed_entry.pack(side="right")
+        self.motor5_speed_apply = ttk.Button(frame, text="Apply manual speed",
+                                              command=self.apply_motor5_manual_speed)
+        self.motor5_speed_apply.pack(fill="x", pady=(2, 4))
         ttk.Label(frame, text="Jog manually with < / >, stop, then set current position as zero").pack(anchor="w")
         self.motor5_feedback = tk.StringVar(value="Feedback: —")
         ttk.Label(frame, textvariable=self.motor5_feedback, style="Status.TLabel").pack(
             anchor="w", pady=(10, 8)
         )
-        ttk.Label(frame, text="−180° from zero     0°     +180° from zero").pack(anchor="w")
-        self.motor5_angle_bar = ttk.Progressbar(frame, maximum=360.0, mode="determinate")
+        self.motor5_range_text = tk.StringVar(value="−180° from zero     0°     +45° from zero")
+        ttk.Label(frame, textvariable=self.motor5_range_text).pack(anchor="w")
+        self.motor5_angle_bar = ttk.Progressbar(
+            frame, maximum=MOTOR5_MAX_ANGLE_DEG - MOTOR5_DEFAULT_MIN_ANGLE_DEG,
+            mode="determinate")
         self.motor5_angle_bar.pack(fill="x", pady=(0, 8))
         self.motor5_set_zero = ttk.Button(
             frame, text="Set current position as zero", command=self.set_motor5_zero
@@ -1052,26 +1416,17 @@ class YuzuOperatorGui:
         self.motor5_set_zero.pack(fill="x", pady=(0, 8))
         row = ttk.Frame(frame)
         row.pack(fill="x")
-        ttk.Label(row, text="Angle (deg)").pack(side="left")
+        ttk.Label(row, text="Signed angle (deg, +CW / −CCW)").pack(side="left")
         self.motor5_entry = ttk.Entry(row, width=10)
         self.motor5_entry.insert(0, "0.0")
         self.motor5_entry.pack(side="right")
         step_row = ttk.Frame(frame); step_row.pack(fill="x", pady=(4, 0))
         ttk.Label(step_row, text="Step (deg)").pack(side="left")
         self.motor5_step_entry = ttk.Entry(step_row, width=10); self.motor5_step_entry.insert(0, "90.0"); self.motor5_step_entry.pack(side="right")
-        for label, direction in ((">", 1), ("<", -1)):
+        for label, direction in ((">", -1), ("<", 1)):
             button = ttk.Button(step_row, text=label, width=3, command=lambda d=direction: self.step_motor5(d))
             button.pack(side="right", padx=(2, 0) if direction > 0 else (0, 0))
             self.step_buttons[5].append(button)
-        self.motor5_direction = tk.IntVar(value=1)
-        directions = ttk.Frame(frame)
-        directions.pack(fill="x", pady=(8, 4))
-        ttk.Radiobutton(
-            directions, text="CW (+)", variable=self.motor5_direction, value=1
-        ).pack(side="left")
-        ttk.Radiobutton(
-            directions, text="CCW (−)", variable=self.motor5_direction, value=-1
-        ).pack(side="right")
         self.motor5_move = ttk.Button(frame, text="Move Motor 5", command=self.move_motor5)
         self.motor5_move.pack(fill="x", pady=(8, 6))
         self.motor5_home = ttk.Button(
@@ -1082,8 +1437,17 @@ class YuzuOperatorGui:
     def _build_motor3(self, parent: ttk.Frame) -> None:
         frame = ttk.LabelFrame(parent, text="Motor 3 — Peeling depth · slave 0 / Axis 3", padding=12)
         frame.grid(row=0, column=1, sticky="nsew", padx=4, pady=4)
-        ttk.Label(frame, text="Limits: 0–20 mm absolute").pack(anchor="w")
+        ttk.Label(frame, text=f"Limits: 0–{MOTOR3_MAX_MM:g} mm absolute").pack(anchor="w")
         ttk.Label(frame, text="Step size: 0.0001 mm hardware count · default 1 mm").pack(anchor="w")
+        ttk.Label(frame, text="Speed range: 0.1–40 mm/s · accel/decel 200 mm/s²").pack(anchor="w")
+        speed_row = ttk.Frame(frame); speed_row.pack(fill="x", pady=(4, 0))
+        ttk.Label(speed_row, text="Speed (mm/s)").pack(side="left")
+        self.motor3_speed_entry = ttk.Entry(speed_row, width=10)
+        self.motor3_speed_entry.insert(0, "40.0")
+        self.motor3_speed_entry.pack(side="right")
+        self.motor3_speed_apply = ttk.Button(frame, text="Apply Motor 3 speed",
+                                              command=lambda: self.apply_slide_speed(3))
+        self.motor3_speed_apply.pack(fill="x", pady=(2, 4))
         ttk.Label(frame, text="Move only after confirming the mechanism is clear").pack(anchor="w")
         self.motor3_feedback = tk.StringVar(value="Feedback: —")
         ttk.Label(frame, textvariable=self.motor3_feedback, style="Status.TLabel").pack(
@@ -1122,7 +1486,7 @@ class YuzuOperatorGui:
         rows = (
             (
                 "Motor 1",
-                f"{AXIS1_MIN_MM:.3f}–{AXIS1_MAX_MM:.0f} mm down from top",
+                f"{AXIS1_MIN_MM:.3f}–{AXIS1_DEFAULT_MAX_MM:.0f} mm default; editable to {AXIS1_MAX_MM:.0f}",
                 "600 mm/s",
                 f"{AXIS1_VELOCITY_MM_S:.0f} mm/s",
                 f"{AXIS1_ACCELERATION_MM_S2:.0f} mm/s²",
@@ -1162,7 +1526,7 @@ class YuzuOperatorGui:
             ),
             (
                 "Motor 5",
-                f"±{MOTOR5_MAX_ANGLE_DEG:.0f}° from runtime zero",
+                f"{MOTOR5_DEFAULT_MIN_ANGLE_DEG:g}°–+{MOTOR5_MAX_ANGLE_DEG:.0f}° default",
                 "150 rpm",
                 f"{MOTOR5_VELOCITY_RPM:.0f} rpm",
                 f"{MOTOR5_ACCELERATION_RPM_S:.0f} rpm/s",
@@ -1182,8 +1546,8 @@ class YuzuOperatorGui:
         ttk.Label(
             frame,
             text=(
-                "Motor 1 ramps to/from its operating cap in 1.33 s; Motors 2–6 use 0.5 s ramps. "
-                "Motor 3/4 use 80 mm/s² (below their 200 mm/s² rating); other values are software ramps, "
+                "Motor 1 ramps to/from its operating cap in 2 s; Motors 3/4 use 0.2 s ramps. "
+                "Motor 3/4 use 200 mm/s², their published acceleration maximum; other values are software ramps, "
                 "not manufacturer acceleration ratings. Short moves may brake before reaching the cap. "
                 "Within Motor 1's 400 mm stroke, a rest-to-rest move cannot reach 600 mm/s and also stop."
             ),
@@ -1193,9 +1557,9 @@ class YuzuOperatorGui:
             text=(
                 "Manufacturer maxima: Motor 1 600 mm/s; Motors 3/4 40 mm/s; "
                 "Motors 2/5/6 416/150/60 rpm. GUI/guard speed caps match these catalog maxima. "
-                "Linear Motors 3/4 retain 20 mm project travel guards (30 mm catalog stroke). "
+                "Linear Motors 3/4 use 30 mm project travel guards (30 mm catalog stroke). "
                 f"Motor 6 calibrated belt speed at 60 output rpm is {MOTOR6_GUI_MAX_MM_S:.1f} mm/s. "
-                "Motor 1's 450 mm/s² and rotary acceleration/deceleration settings are software profiles "
+                "Motor 1's 225 mm/s² and rotary acceleration/deceleration settings are software profiles "
                 "(rotary product pages do not specify max acceleration); validate the loaded machine. "
                 "Motor 5 has no intrinsic angular stop."
             ),
@@ -1215,11 +1579,20 @@ class YuzuOperatorGui:
             self.details_frame.pack_forget()
             self.details_button.configure(text="Show hardware & motion details ▾")
 
-    def step_target(self, entry, step_entry, direction, minimum, maximum, callback) -> None:
+    def step_target(self, motor, entry, step_entry, direction, minimum, maximum, callback) -> None:
         try:
-            value = float(entry.get()) + direction * abs(float(step_entry.get()))
-        except ValueError:
-            messagebox.showerror("Invalid step", "Enter a finite positive step size.")
+            position_m = {1: self.node.axis1_position_m,
+                          3: self.node.motor3_position_m,
+                          4: self.node.motor4_position_m}[motor]
+            if (position_m is None or not math.isfinite(position_m)
+                    or not self.node.feedback_is_fresh_for(f"motor{motor}")):
+                raise ValueError(f"Motor {motor} step requires fresh position feedback")
+            step_mm = float(step_entry.get())
+            if not math.isfinite(step_mm) or step_mm <= 0.0 or direction not in (-1, 1):
+                raise ValueError("Enter a finite positive step size")
+            value = position_m * 1000.0 + direction * step_mm
+        except ValueError as error:
+            messagebox.showerror("Invalid step", str(error))
             return
         value = max(minimum, min(maximum, value))
         entry.delete(0, tk.END)
@@ -1227,19 +1600,62 @@ class YuzuOperatorGui:
         callback()
 
     def step_axis1(self, direction):
-        self.step_target(self.axis1_entry, self.axis1_step_entry, direction, AXIS1_MIN_MM, AXIS1_MAX_MM, self.move_axis1)
+        self.step_target(1, self.axis1_entry, self.axis1_step_entry, direction,
+                         AXIS1_MIN_MM, self._motor1_max_mm(), self.move_axis1)
 
     def step_motor3(self, direction):
-        self.step_target(self.motor3_entry, self.motor3_step_entry, direction, MOTOR3_MIN_MM, MOTOR3_MAX_MM, self.move_motor3)
+        self.step_target(3, self.motor3_entry, self.motor3_step_entry, direction, MOTOR3_MIN_MM, MOTOR3_MAX_MM, self.move_motor3)
 
     def step_motor4(self, direction):
-        self.step_target(self.motor4_entry, self.motor4_step_entry, direction, MOTOR4_MIN_MM, MOTOR4_MAX_MM, self.move_motor4)
+        self.step_target(4, self.motor4_entry, self.motor4_step_entry, direction, MOTOR4_MIN_MM, MOTOR4_MAX_MM, self.move_motor4)
+
+    def step_motor3_and_motor4(self, direction):
+        try:
+            current3_m = self.node.motor3_position_m
+            current4_m = self.node.motor4_position_m
+            if (current3_m is None or current4_m is None
+                    or not all(math.isfinite(value) for value in (current3_m, current4_m))
+                    or not self.node.feedback_is_fresh_for("motor3")
+                    or not self.node.feedback_is_fresh_for("motor4")):
+                raise ValueError("Motor 3/4 step requires fresh position feedback")
+            current3 = current3_m * 1000.0
+            current4 = current4_m * 1000.0
+            step3 = float(self.motor3_step_entry.get())
+            step4 = float(self.motor4_step_entry.get())
+            if not all(math.isfinite(value) for value in (current3, current4, step3, step4)):
+                raise ValueError("Enter finite Motor 3/4 targets and steps.")
+            if step3 <= 0 or step4 <= 0:
+                raise ValueError("Both Motor 3/4 step sizes must be greater than zero.")
+            target3 = aligned_motor3_position_mm(
+                max(MOTOR3_MIN_MM, min(MOTOR3_MAX_MM, current3 + direction * step3)))
+            target4 = aligned_motor4_position_mm(
+                max(MOTOR4_MIN_MM, min(MOTOR4_MAX_MM, current4 + direction * step4)))
+        except ValueError as error:
+            messagebox.showerror("Invalid Motor 3/4 step", str(error))
+            return
+        if (self.node.motor3_publisher.get_subscription_count() == 0 or
+                self.node.motor4_publisher.get_subscription_count() == 0):
+            messagebox.showerror("Motors 3/4 unavailable", "Both guarded backends must be running.")
+            return
+        if not self.apply_slide_speed(3) or not self.apply_slide_speed(4):
+            return
+        self.motor3_entry.delete(0, tk.END)
+        self.motor3_entry.insert(0, f"{target3:.4f}")
+        self.motor4_entry.delete(0, tk.END)
+        self.motor4_entry.insert(0, f"{target4:.4f}")
+        self.node.publish_motor3(target3)
+        self.node.publish_motor4(target4)
+        self.status_text.set(
+            f"Motor 3/4 step commands sent: {target3:.4f} / {target4:.4f} mm"
+            " · monitor feedback for completion")
 
     def step_motor5(self, direction):
         if self.motor5_origin_rad is None:
+            if not self.apply_motor5_manual_speed():
+                return
             try:
                 step_deg = abs(float(self.motor5_step_entry.get()))
-                if not math.isfinite(step_deg) or step_deg <= 0.0 or step_deg > MOTOR5_MAX_ANGLE_DEG:
+                if not math.isfinite(step_deg) or step_deg <= 0.0 or step_deg > MOTOR5_HARD_ANGLE_DEG:
                     raise ValueError
             except ValueError:
                 messagebox.showerror("Invalid Motor 5 step", "Enter a step greater than 0 and at most 180 degrees.")
@@ -1251,16 +1667,15 @@ class YuzuOperatorGui:
             return
         try:
             target = stepped_motor5_target(
-                float(self.motor5_entry.get()), self.motor5_direction.get(),
-                float(self.motor5_step_entry.get()), direction, MOTOR5_MAX_ANGLE_DEG,
+                float(self.motor5_entry.get()), float(self.motor5_step_entry.get()),
+                direction, MOTOR5_HARD_ANGLE_DEG,
             )
         except ValueError as error:
             messagebox.showerror("Invalid Motor 5 step", str(error))
             return
+        target = max(self._motor5_min_deg(), min(MOTOR5_MAX_ANGLE_DEG, target))
         self.motor5_entry.delete(0, tk.END)
-        self.motor5_entry.insert(0, f"{abs(target):.4f}")
-        if target != 0.0:
-            self.motor5_direction.set(1 if target > 0.0 else -1)
+        self.motor5_entry.insert(0, f"{target:.4f}")
         self.move_motor5()
 
     def move_axis1(self) -> None:
@@ -1269,12 +1684,46 @@ class YuzuOperatorGui:
             return
         try:
             requested_mm = float(self.axis1_entry.get())
-            position_m = aligned_axis1_position_m(requested_mm)
+            position_m = aligned_axis1_position_m(requested_mm, self._motor1_max_mm())
         except ValueError as error:
             messagebox.showerror("Invalid Motor 1 command", str(error))
             return
         self.node.publish_axis1(position_m)
         self.status_text.set(f"Motor 1 command sent: {position_m * 1000:.4f} mm · monitor feedback for completion")
+
+    def apply_motor1_limit(self) -> None:
+        if self.operation_auto_running or self.operation_process is not None:
+            messagebox.showerror("Motor 1 limit", "Wait for the active sequence step to finish.")
+            return
+        if self.node.motor1_max_limit_publisher.get_subscription_count() == 0:
+            messagebox.showerror("Motor 1 limit", "Motor 1 guard is not connected.")
+            return
+        try:
+            value = float(self.axis1_max_entry.get())
+            if not math.isfinite(value) or not 0.0 < value <= AXIS1_MAX_MM:
+                raise ValueError("Motor 1 maximum must be greater than 0 and at most 400 mm")
+        except ValueError as error:
+            messagebox.showerror("Motor 1 limit", str(error))
+            return
+        self.node.publish_motor1_max_limit(value)
+        self.status_text.set(f"Motor 1 {value:g} mm maximum requested; wait for Applied value to update.")
+
+    def apply_motor1_speed(self) -> None:
+        if self.operation_auto_running or self.operation_process is not None:
+            messagebox.showerror("Motor 1 speed", "Wait for the active sequence step to finish.")
+            return
+        if self.node.motor1_speed_publisher.get_subscription_count() == 0:
+            messagebox.showerror("Motor 1 speed", "Motor 1 guard is not connected.")
+            return
+        try:
+            value = float(self.axis1_speed_entry.get())
+            if not math.isfinite(value) or not 0.0 < value <= 600.0:
+                raise ValueError("Motor 1 speed must be greater than 0 and at most 600 mm/s")
+        except ValueError as error:
+            messagebox.showerror("Motor 1 speed", str(error))
+            return
+        self.node.publish_motor1_speed(value)
+        self.status_text.set(f"Motor 1 {value:g} mm/s speed cap requested; wait for Applied value to update.")
 
     def park_axis1(self) -> None:
         self.axis1_entry.delete(0, tk.END)
@@ -1282,6 +1731,9 @@ class YuzuOperatorGui:
         self.move_axis1()
 
     def start_axis2(self) -> None:
+        if self.operation_auto_running or self.operation_motor2_started:
+            self.status_text.set("Stop the active operation before using manual Motor 2 start.")
+            return
         if self.node.motor2_publisher.get_subscription_count() == 0:
             messagebox.showerror("Motor 2 unavailable", "Axis 2 guarded backend is not running.")
             return
@@ -1305,10 +1757,35 @@ class YuzuOperatorGui:
         )
 
     def stop_axis2(self) -> None:
-        self.axis2_running = False
-        self.axis2_command_rpm = 0.0
-        self.node.publish_axis2(0.0)
+        if self.operation_auto_running and self.operation_motor2_started:
+            self._stop_full_sequence("Motor 2 stopped by operator")
+        else:
+            self._stop_operation_motor2()
+            self.axis2_running = False
+            self.axis2_command_rpm = 0.0
+            self.node.publish_axis2(0.0)
         self.status_text.set("Motor 2 stop requested; guarded deceleration is active.")
+
+    def apply_slide_speed(self, motor: int) -> bool:
+        if self.operation_auto_running or self.operation_process is not None:
+            messagebox.showerror(f"Motor {motor} speed", "Wait for the active sequence step to finish.")
+            return False
+        publisher = {3: self.node.motor3_speed_publisher,
+                     4: self.node.motor4_speed_publisher}[motor]
+        if publisher.get_subscription_count() == 0:
+            messagebox.showerror(f"Motor {motor} speed", f"Motor {motor} guard is not connected.")
+            return False
+        try:
+            entry = {3: self.motor3_speed_entry, 4: self.motor4_speed_entry}[motor]
+            speed = float(entry.get())
+            if not math.isfinite(speed) or not MOTOR3_4_MIN_VELOCITY_MM_S <= speed <= MOTOR3_4_VELOCITY_MM_S:
+                raise ValueError("Slide speed must be within 0.1..40 mm/s")
+        except ValueError as error:
+            messagebox.showerror(f"Motor {motor} speed", str(error))
+            return False
+        self.node.publish_slide_speed(motor, speed)
+        self.status_text.set(f"Motor {motor} speed cap requested: {speed:g} mm/s")
+        return True
 
     def move_motor3(self) -> None:
         if self.node.motor3_publisher.get_subscription_count() == 0:
@@ -1319,8 +1796,31 @@ class YuzuOperatorGui:
         except ValueError as error:
             messagebox.showerror("Invalid Motor 3 command", str(error))
             return
+        if not self.apply_slide_speed(3):
+            return
         self.node.publish_motor3(target_mm)
         self.status_text.set(f"Motor 3 command sent: {target_mm:.3f} mm · monitor feedback for completion")
+
+    def move_motor3_and_motor4(self) -> None:
+        if (self.node.motor3_publisher.get_subscription_count() == 0 or
+                self.node.motor4_publisher.get_subscription_count() == 0):
+            messagebox.showerror("Motors 3/4 unavailable",
+                                 "Both guarded backends must be running.")
+            return
+        try:
+            motor3_mm = aligned_motor3_position_mm(float(self.motor3_entry.get()))
+            motor4_mm = aligned_motor4_position_mm(float(self.motor4_entry.get()))
+        except ValueError as error:
+            messagebox.showerror("Invalid Motor 3/4 command", str(error))
+            return
+        if not self.apply_slide_speed(3) or not self.apply_slide_speed(4):
+            return
+        self.node.publish_motor3(motor3_mm)
+        self.node.publish_motor4(motor4_mm)
+        self.status_text.set(
+            f"Motor 3/4 commands sent: {motor3_mm:.3f} / {motor4_mm:.3f} mm"
+            " · monitor feedback for completion"
+        )
 
     def home_motor3(self) -> None:
         self.motor3_entry.delete(0, tk.END)
@@ -1335,6 +1835,8 @@ class YuzuOperatorGui:
             target_mm = aligned_motor4_position_mm(float(self.motor4_entry.get()))
         except ValueError as error:
             messagebox.showerror("Invalid Motor 4 command", str(error))
+            return
+        if not self.apply_slide_speed(4):
             return
         self.node.publish_motor4(target_mm)
         self.status_text.set(f"Motor 4 command sent: {target_mm:.3f} mm · monitor feedback for completion")
@@ -1371,22 +1873,68 @@ class YuzuOperatorGui:
             messagebox.showerror("Motor 5 zero required", "Set the current Motor 5 position as zero first.")
             return
         try:
-            angle_deg = float(self.motor5_entry.get())
-            if not math.isfinite(angle_deg) or not 0.0 <= angle_deg <= MOTOR5_MAX_ANGLE_DEG:
-                raise ValueError("Motor 5 angle must be 0..180 degrees")
+            signed_angle_deg = float(self.motor5_entry.get())
+            if not math.isfinite(signed_angle_deg) or not -MOTOR5_HARD_ANGLE_DEG <= signed_angle_deg <= MOTOR5_HARD_ANGLE_DEG:
+                raise ValueError("Motor 5 signed angle must be -180..+180 degrees")
         except ValueError as error:
             messagebox.showerror("Invalid Motor 5 command", str(error))
             return
-        signed_angle_deg = angle_deg * self.motor5_direction.get()
+        if signed_angle_deg > MOTOR5_MAX_ANGLE_DEG:
+            messagebox.showerror("Invalid Motor 5 command",
+                                 f"Motor 5 cannot move above +{MOTOR5_MAX_ANGLE_DEG:g}° from runtime zero")
+            return
+        if signed_angle_deg < self._motor5_min_deg():
+            messagebox.showerror("Invalid Motor 5 command",
+                                 f"Motor 5 cannot move below {self._motor5_min_deg():g}° from runtime zero")
+            return
+        if not self.apply_motor5_manual_speed():
+            return
         self.node.publish_motor5(signed_angle_deg)
         self.status_text.set(f"Motor 5 command sent: {signed_angle_deg:+.1f}° · monitor feedback for completion")
+
+    def apply_motor5_manual_speed(self) -> bool:
+        if self.operation_auto_running or self.operation_process is not None:
+            messagebox.showerror("Motor 5 manual speed", "Wait for the active sequence step to finish.")
+            return False
+        if self.node.motor5_speed_publisher.get_subscription_count() == 0:
+            messagebox.showerror("Motor 5 manual speed", "Motor 5 guard is not connected.")
+            return False
+        try:
+            rpm = float(self.motor5_speed_entry.get())
+            if not math.isfinite(rpm) or not 1.0 <= rpm <= MOTOR5_VELOCITY_RPM:
+                raise ValueError("Motor 5 manual speed must be 1..150 rpm")
+        except ValueError as error:
+            messagebox.showerror("Motor 5 manual speed", str(error))
+            return False
+        self.node.publish_motor5_speed(rpm)
+        self.status_text.set(f"Motor 5 manual speed requested: {rpm:g} rpm")
+        return True
 
     def home_motor5(self) -> None:
         if self.motor5_origin_rad is None:
             messagebox.showerror("Motor 5 zero required", "Set the current Motor 5 position as zero first.")
             return
+        if not self.apply_motor5_manual_speed():
+            return
         self.node.publish_motor5(0.0)
         self.status_text.set("Motor 5 return-to-origin command sent; monitor feedback for completion.")
+
+    def apply_motor5_limit(self) -> None:
+        if self.operation_auto_running or self.operation_process is not None:
+            messagebox.showerror("Motor 5 limit", "Wait for the active sequence step to finish.")
+            return
+        if self.node.motor5_min_limit_publisher.get_subscription_count() == 0:
+            messagebox.showerror("Motor 5 limit", "Motor 5 guard is not connected.")
+            return
+        try:
+            value = float(self.motor5_min_entry.get())
+            if not math.isfinite(value) or not -MOTOR5_HARD_ANGLE_DEG <= value <= 0.0:
+                raise ValueError("Motor 5 minimum must be between -180 and 0 degrees")
+        except ValueError as error:
+            messagebox.showerror("Motor 5 limit", str(error))
+            return
+        self.node.publish_motor5_min_limit(value)
+        self.status_text.set(f"Motor 5 {value:g}° minimum requested; wait for Applied value to update.")
 
     def start_motor6(self) -> None:
         messagebox.showinfo(
@@ -1588,12 +2136,17 @@ class YuzuOperatorGui:
                 pass
             self.operation_contour_file = None
         if process.returncode == 0:
+            if step == 6:
+                self._stop_operation_motor2()
             if advance or step >= self.operation_step_index:
                 self.operation_step_index = step + 1
                 self._update_operation_step_text()
             self.status_text.set(f"Completed {self.operation_steps[step]} (feedback confirmed).")
         else:
-            detail = (output.strip()[-1500:] if output.strip()
+            self._stop_operation_motor2()
+            lines = [line.strip() for line in output.splitlines() if line.strip()]
+            stop_lines = [line for line in lines if line.startswith("Step 3 stopped:")]
+            detail = (stop_lines[-1] if stop_lines else lines[-1] if lines
                       else f"Child command exited with status {process.returncode}")
             self.status_text.set(f"Operation stopped: {detail}")
             if self.operation_auto_running:
@@ -1602,6 +2155,8 @@ class YuzuOperatorGui:
 
     def stop_rotary_motors(self) -> None:
         self.operation_auto_running = False
+        self.operation_motor2_started = False
+        self.operation_motor2_started_at = None
         if self.operation_process is not None and self.operation_process.poll() is None:
             self.operation_process.send_signal(signal.SIGINT)
         self.axis2_running = False
@@ -1665,6 +2220,8 @@ class YuzuOperatorGui:
             for _ in range(5):
                 self.node.publish_axis2(0.0)
             self.status_text.set("Motor 2 feedback lost; repeated controlled stop commands sent.")
+            if self.operation_auto_running and self.operation_motor2_started:
+                self._stop_full_sequence("Motor 2 feedback lost")
         if self.motor6_running and (not ready["motor6"] or not self.node.motor6_status_fresh()):
             self.stop_motor6()
             self.status_text.set("Motor 6 feedback lost; controlled stop requested.")
@@ -1677,13 +2234,50 @@ class YuzuOperatorGui:
         motor6_ready = ready["motor6"]
         self.axis1_move.configure(state="normal" if axis1_ready else "disabled")
         self.axis1_park.configure(state="normal" if axis1_ready else "disabled")
-        self.axis2_start.configure(state="normal" if axis2_ready else "disabled")
+        self.axis1_limit_apply.configure(
+            state="normal" if self.node.motor1_max_limit_publisher.get_subscription_count() > 0
+            and not self.operation_auto_running and self.operation_process is None else "disabled")
+        self.axis1_limit_status.set(
+            f"Applied: {self._motor1_max_mm():g} mm" if self.node.motor1_max_limit_mm is not None
+            else f"Default: {AXIS1_DEFAULT_MAX_MM:g} mm · awaiting guard")
+        self.axis1_speed_apply.configure(
+            state="normal" if self.node.motor1_speed_publisher.get_subscription_count() > 0
+            and not self.operation_auto_running and self.operation_process is None else "disabled")
+        self.axis1_speed_status.set(
+            f"Applied: {self.node.motor1_speed_mm_s:g} mm/s"
+            if self.node.motor1_speed_mm_s is not None
+            else f"Default: {AXIS1_VELOCITY_MM_S:g} mm/s · awaiting guard")
+        self.axis2_start.configure(
+            state="normal" if axis2_ready and not self.operation_auto_running
+            and not self.operation_motor2_started else "disabled")
         self.axis2_stop.configure(state="normal" if backend["motor2"] else "disabled")
         self.motor3_move.configure(state="normal" if motor3_ready else "disabled")
         self.motor3_home.configure(state="normal" if motor3_ready else "disabled")
         self.motor4_move.configure(state="normal" if motor4_ready else "disabled")
         self.motor4_home.configure(state="normal" if motor4_ready else "disabled")
+        self.motor3_speed_apply.configure(
+            state="normal" if self.node.motor3_speed_publisher.get_subscription_count() > 0
+            and not self.operation_auto_running and self.operation_process is None else "disabled")
+        self.motor4_speed_apply.configure(
+            state="normal" if self.node.motor4_speed_publisher.get_subscription_count() > 0
+            and not self.operation_auto_running and self.operation_process is None else "disabled")
+        self.motor34_move.configure(state="normal" if motor3_ready and motor4_ready else "disabled")
+        for button in self.motor34_step_buttons:
+            button.configure(state="normal" if motor3_ready and motor4_ready else "disabled")
         self.motor5_set_zero.configure(state="normal" if motor5_ready else "disabled")
+        self.motor5_limit_apply.configure(
+            state="normal" if self.node.motor5_min_limit_publisher.get_subscription_count() > 0
+            and not self.operation_auto_running and self.operation_process is None else "disabled")
+        self.motor5_speed_apply.configure(
+            state="normal" if self.node.motor5_speed_publisher.get_subscription_count() > 0
+            and not self.operation_auto_running and self.operation_process is None else "disabled")
+        self.motor5_limit_status.set(
+            f"Applied: {self._motor5_min_deg():g}°" if self.node.motor5_min_limit_deg is not None
+            else f"Default: {MOTOR5_DEFAULT_MIN_ANGLE_DEG:g}° · awaiting guard")
+        self.motor5_range_text.set(
+            f"{self._motor5_min_deg():g}° from zero     0°     +{MOTOR5_MAX_ANGLE_DEG:g}° from zero")
+        self.motor5_angle_bar.configure(
+            maximum=MOTOR5_MAX_ANGLE_DEG - self._motor5_min_deg())
         motor5_motion_ready = motor5_ready and self.motor5_origin_rad is not None
         self.motor5_move.configure(state="normal" if motor5_motion_ready else "disabled")
         self.motor5_home.configure(state="normal" if motor5_motion_ready else "disabled")
@@ -1729,7 +2323,7 @@ class YuzuOperatorGui:
             state = "FEEDBACK LIVE" if fresh["motor4"] else "FEEDBACK STALE"
             motor4_mm = self.node.motor4_position_m * 1000.0
             self.motor4_feedback.set(
-                f"{state} · Actual: {motor4_mm:.3f} mm / 20 mm"
+                f"{state} · Actual: {motor4_mm:.3f} mm / {MOTOR4_MAX_MM:g} mm"
             )
             self.motor4_travel.configure(value=max(0.0, min(MOTOR4_MAX_MM, motor4_mm)))
         if self.node.motor3_position_m is None:
@@ -1739,7 +2333,7 @@ class YuzuOperatorGui:
             state = "FEEDBACK LIVE" if fresh["motor3"] else "FEEDBACK STALE"
             motor3_mm = self.node.motor3_position_m * 1000.0
             self.motor3_feedback.set(
-                f"{state} · Actual: {motor3_mm:.3f} mm / 20 mm"
+                f"{state} · Actual: {motor3_mm:.3f} mm / {MOTOR3_MAX_MM:g} mm"
             )
             self.motor3_travel.configure(value=max(0.0, min(MOTOR3_MAX_MM, motor3_mm)))
         if self.node.motor6_velocity_rad_s is None:
@@ -1761,14 +2355,16 @@ class YuzuOperatorGui:
         elif self.motor5_origin_rad is None:
             state = "FEEDBACK LIVE" if fresh["motor5"] else "FEEDBACK STALE"
             self.motor5_feedback.set(f"{state} · Set runtime zero after confirming stopped")
-            self.motor5_angle_bar.configure(value=180.0)
+            self.motor5_angle_bar.configure(value=-self._motor5_min_deg())
         else:
             relative_deg = math.degrees(
                 self.node.motor5_position_rad - self.motor5_origin_rad
             )
             state = "FEEDBACK LIVE" if fresh["motor5"] else "FEEDBACK STALE"
             self.motor5_feedback.set(f"{state} · Relative: {relative_deg:+.3f}°")
-            self.motor5_angle_bar.configure(value=max(0.0, min(360.0, relative_deg + 180.0)))
+            self.motor5_angle_bar.configure(value=max(
+                0.0, min(MOTOR5_MAX_ANGLE_DEG - self._motor5_min_deg(),
+                         relative_deg - self._motor5_min_deg())))
 
         fresh_count = sum(feedback_ready.values())
         connected_count = sum(backend.values())
@@ -1792,7 +2388,8 @@ class YuzuOperatorGui:
         self.operation_full_button.configure(
             state="normal" if not self.operation_auto_running and self.operation_process is None
             and not self.motor6_pending and not self.operation_conveyor_request
-            and all(self._operation_step_ready(step) for step in (0, 2, 4)) else "disabled")
+            and not self.axis2_running
+            and all(self._operation_step_ready(step) for step in (0, 2, 4, 5)) else "disabled")
         self.operation_capture_button.configure(state="disabled" if self.operation_auto_running else "normal")
         if connected_count == 0:
             banner, color = "BACKEND OFFLINE · motor commands disabled", "#5b6470"

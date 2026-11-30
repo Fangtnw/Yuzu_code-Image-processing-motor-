@@ -4,6 +4,7 @@ import math
 
 import rclpy
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile
 from sensor_msgs.msg import JointState
 from std_msgs.msg import Float64, Float64MultiArray
 
@@ -19,18 +20,22 @@ MAX_CONFIGURED_ACCELERATION_M_S2 = 0.600
 MIN_TRAVEL_INCREMENT_M = 0.0000012
 
 # Requirement-based assembled-machine defaults. The full 400 mm actuator
-# stroke is exposed; launch parameters may narrow this only within the
-# manufacturer envelope above.
+# stroke remains the hardware envelope; the assembled-machine default can be
+# adjusted through the guarded limit topic while the drive is running.
 DEFAULT_MIN_POSITION_M = 0.0
-DEFAULT_MAX_POSITION_M = 0.400
-DEFAULT_MAX_VELOCITY_M_S = 0.600
-DEFAULT_MAX_ACCELERATION_M_S2 = 0.450
+DEFAULT_MAX_POSITION_M = 0.250
+DEFAULT_MAX_VELOCITY_M_S = 0.450
+DEFAULT_MAX_ACCELERATION_M_S2 = 0.225
 UPDATE_RATE_HZ = 200.0
 PUBLIC_TOPIC = "/motor1_position_controller/commands"
 EXTERNAL_TOPIC = "/yuzu/motor1/target_position_mm"
 LEGACY_PUBLIC_TOPIC = "/axis1_position_controller/commands"
 RAW_TOPIC = "/motor1_raw_position_controller/commands"
 LEGACY_RAW_TOPIC = "/axis1_raw_position_controller/commands"
+MAX_LIMIT_COMMAND_TOPIC = "/yuzu/motor1/set_max_position_mm"
+MAX_LIMIT_STATUS_TOPIC = "/yuzu/motor1/max_position_mm"
+SPEED_COMMAND_TOPIC = "/yuzu/motor1/set_max_velocity_mm_s"
+SPEED_STATUS_TOPIC = "/yuzu/motor1/max_velocity_mm_s"
 
 
 class Axis1CommandGuard(Node):
@@ -61,6 +66,13 @@ class Axis1CommandGuard(Node):
 
         self.raw_publisher = self.create_publisher(Float64MultiArray, RAW_TOPIC, 10)
         self.legacy_raw_publisher = self.create_publisher(Float64MultiArray, LEGACY_RAW_TOPIC, 10)
+        limit_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.max_limit_publisher = self.create_publisher(Float64, MAX_LIMIT_STATUS_TOPIC, limit_qos)
+        self.max_limit_publisher.publish(Float64(data=self.max_position * 1000.0))
+        self.speed_status_publisher = self.create_publisher(Float64, SPEED_STATUS_TOPIC, limit_qos)
+        self.speed_status_publisher.publish(Float64(data=self.max_velocity * 1000.0))
+        self.create_subscription(Float64, MAX_LIMIT_COMMAND_TOPIC, self.on_max_limit_command, 10)
+        self.create_subscription(Float64, SPEED_COMMAND_TOPIC, self.on_speed_command, 10)
         self.create_subscription(Float64MultiArray, PUBLIC_TOPIC, self.on_command, 10)
         self.create_subscription(Float64MultiArray, LEGACY_PUBLIC_TOPIC, self.on_command, 10)
         self.create_subscription(Float64, EXTERNAL_TOPIC, self.on_external_command, 10)
@@ -129,6 +141,32 @@ class Axis1CommandGuard(Node):
 
     def on_external_command(self, message: Float64) -> None:
         self.on_command(Float64MultiArray(data=[message.data / 1000.0]))
+
+    def on_max_limit_command(self, message: Float64) -> None:
+        requested_m = message.data / 1000.0
+        if not math.isfinite(requested_m) or not self.min_position < requested_m <= HARD_MAX_POSITION_M:
+            self.get_logger().error("REJECTED Motor 1 maximum: expected >0 and <=400 mm")
+            return
+        if self.target_position is not None and self.target_position > requested_m + 1e-10:
+            self.get_logger().error("REJECTED Motor 1 maximum: current target exceeds requested limit")
+            return
+        self.max_position = requested_m
+        self.max_limit_publisher.publish(Float64(data=message.data))
+        self.get_logger().info(f"Motor 1 maximum position set to {message.data:.3f} mm")
+
+    def on_speed_command(self, message: Float64) -> None:
+        requested_mm_s = message.data
+        if not math.isfinite(requested_mm_s) or not 0.0 < requested_mm_s <= 600.0:
+            self.get_logger().error("REJECTED Motor 1 speed: expected >0..600 mm/s")
+            return
+        if (self.command_position is None or self.target_position is None or
+                abs(self.command_velocity) > 1e-9 or
+                abs(self.target_position - self.command_position) > 1e-8):
+            self.get_logger().error("REJECTED Motor 1 speed: wait for the commanded move to stop")
+            return
+        self.max_velocity = requested_mm_s / 1000.0
+        self.speed_status_publisher.publish(Float64(data=requested_mm_s))
+        self.get_logger().info(f"Motor 1 speed cap set to {requested_mm_s:g} mm/s")
 
     def publish_raw(self) -> None:
         message = Float64MultiArray()

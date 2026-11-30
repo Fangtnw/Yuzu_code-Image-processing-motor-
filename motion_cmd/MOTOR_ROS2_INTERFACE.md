@@ -19,11 +19,13 @@ indexing uses a repeated request and a status topic.
 
 | Motor | Topic | ROS 2 type | Payload and units |
 |---|---|---|---|
-| 1 | `/yuzu/motor1/target_position_mm` | `std_msgs/msg/Float64` | `data: absolute_position_mm`; 0–400 mm downward from provisional top home, aligned to 0.0012 mm |
+| 1 | `/yuzu/motor1/target_position_mm` | `std_msgs/msg/Float64` | `data: absolute_position_mm`; default 0–250 mm downward from provisional top home, aligned to 0.0012 mm |
 | 2 | `/yuzu/motor2/target_velocity_rpm` | `std_msgs/msg/Float64` | `data: signed_rpm`; ±416 rpm |
-| 3 | `/yuzu/motor3/target_position_mm` | `std_msgs/msg/Float64` | `data: absolute_position_mm`; 0–20 mm, 0.0001 mm increments |
-| 4 | `/yuzu/motor4/target_position_mm` | `std_msgs/msg/Float64` | `data: absolute_position_mm`; 0–20 mm, 0.0001 mm increments |
-| 5 | `/yuzu/motor5/target_position_deg` | `std_msgs/msg/Float64` | `data: signed_angle_deg` relative to the runtime zero; ±180° |
+| 3 | `/yuzu/motor3/target_position_mm` | `std_msgs/msg/Float64` | `data: absolute_position_mm`; 0–30 mm, 0.0001 mm increments |
+| 4 | `/yuzu/motor4/target_position_mm` | `std_msgs/msg/Float64` | `data: absolute_position_mm`; 0–30 mm, 0.0001 mm increments |
+| 3 | `/yuzu/motor3/max_velocity_mm_s` | `std_msgs/msg/Float64` | `data: speed_cap_mm_s`; 0.1–40 mm/s, default 40 |
+| 4 | `/yuzu/motor4/max_velocity_mm_s` | `std_msgs/msg/Float64` | `data: speed_cap_mm_s`; 0.1–40 mm/s, default 40 |
+| 5 | `/yuzu/motor5/target_position_deg` | `std_msgs/msg/Float64` | `data: signed_angle_deg` relative to the runtime zero; default −180°..+45° |
 | 5 | `/yuzu/motor5/jog_deg` | `std_msgs/msg/Float64` | `data: relative_step_deg`; guarded jog before setting zero |
 | 5 | `/yuzu/motor5/set_zero` | `std_msgs/msg/Empty` | Capture the current position as the runtime zero; confirm the mechanism is stopped first |
 | 6 | `/yuzu/motor6/index_request` | `std_msgs/msg/String` | JSON index operation described below |
@@ -44,6 +46,21 @@ command topics remain available for current clients. New clients should use
 the `/yuzu/motorN/...` topics above. The existing Motor 6
 `/motor6_conveyor/commands_rpm` topic accepts zero for stopping but rejects
 nonzero speed in the integrated CSP launch.
+
+Motor 1's GUI can request a maximum through
+`/yuzu/motor1/set_max_position_mm` (`Float64`, >0..400 mm). Motor 5's GUI can
+request a runtime-relative minimum through `/yuzu/motor5/set_min_angle_deg`
+(`Float64`, −180°..0°). Each guard rejects a limit that excludes its current
+target. Accepted values appear on `/yuzu/motor1/max_position_mm` and
+`/yuzu/motor5/min_angle_deg`, both transient-local `Float64` status topics.
+The GUI uses these confirmed values for manual moves and Motor 1 sequence
+preflight. Before Motor 5 zero is captured, its manual jog has no
+runtime-relative angle bound.
+Motor 1's speed cap can be changed while its commanded move is stopped via
+`/yuzu/motor1/set_max_velocity_mm_s` (`Float64`, >0..600 mm/s). The applied
+cap is published on the transient-local `Float64` topic
+`/yuzu/motor1/max_velocity_mm_s`. It defaults to 450 mm/s after a guard restart;
+the acceleration/deceleration setting remains 225 mm/s².
 
 ## Feedback topics
 

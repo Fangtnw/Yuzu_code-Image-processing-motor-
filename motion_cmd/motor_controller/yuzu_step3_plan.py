@@ -1,8 +1,32 @@
 """Complete, prevalidated Motor 3/4/5 contour peeling action plan."""
 
 from dataclasses import dataclass
+import math
 
+from .yuzu_contour_feed import SLIDE_INCREMENT_MM, SLIDE_MAX_MM, SLIDE_MIN_MM
 from .yuzu_contour_feed_preview import build_rows
+
+MAX_SWEEP_SPEED_DEG_S = 150.0
+
+
+def fade_speed_boundaries(fade_deg, normal_speed_deg_s, fade_speed_deg_s):
+    """Return slow-region entry and exit angles with braking and delivery lead."""
+    width = max(5, fade_deg)
+    brake_deg = max(0.0, normal_speed_deg_s**2 - fade_speed_deg_s**2) / 3600.0
+    entry = -90.0 + width + brake_deg + max(2.0, 0.1 * normal_speed_deg_s)
+    exit_angle = -90.0 - width
+    return entry, exit_angle
+
+
+def fade_speed_region(angle_deg, fade_deg, normal_speed_deg_s, fade_speed_deg_s):
+    """Return the speed phase for the -90° offset ramp during the CCW sweep."""
+    entry, exit_angle = fade_speed_boundaries(fade_deg, normal_speed_deg_s,
+                                              fade_speed_deg_s)
+    if angle_deg > entry:
+        return "normal"
+    if angle_deg >= exit_angle:
+        return "fade"
+    return "normal"
 
 
 @dataclass(frozen=True)
@@ -15,33 +39,67 @@ class Step3Action:
 
 
 def build_step3_actions(data, motor3_center_mm=35.0, motor4_center_mm=35.0,
-                        source_inset_mm=3.0, peel_depth_mm=0.0):
-    """Validate all rays/targets, then plan standby, sweep, release, return."""
+                        source_inset_mm=3.0, peel_depth_mm=0.0,
+                        motor3_offset_mm=0.0, motor4_offset_mm=0.0,
+                        motor3_initial_grip_offset_mm=0.0,
+                        motor4_initial_grip_offset_mm=0.0,
+                        initial_grip_fade_deg=5):
+    """Validate all rays/targets, then plan grip, CCW sweep, release, home."""
     rows = build_rows(data, motor3_center_mm, motor4_center_mm,
-                      source_inset_mm, peel_depth_mm)
-    if len(rows) != 21 or rows[0]["motor5_deg"] != 90 or rows[-1]["motor5_deg"] != -10:
+                      source_inset_mm, peel_depth_mm,
+                      motor3_offset_mm, motor4_offset_mm)
+    if len(rows) != 21 or rows[0]["motor5_deg"] != 0 or rows[-1]["motor5_deg"] != -100:
         raise ValueError("Unexpected Motor 5 orbit waypoint sequence")
+    if (isinstance(initial_grip_fade_deg, bool) or
+            not isinstance(initial_grip_fade_deg, int) or
+            initial_grip_fade_deg not in range(0, 101, 5)):
+        raise ValueError("Top/bottom offset fade must be 0 or 5..100 degrees in 5-degree steps")
 
-    actions = [Step3Action("standby", 90.0, 0.0, 0.0, (5,))]
-    for index, row in enumerate(rows):
+    def corrected_target(motor, base_target, additional_offset):
+        offset = float(additional_offset)
+        if not math.isfinite(offset):
+            raise ValueError(f"Motor {motor} top/bottom offset must be finite")
+        target = base_target + offset
+        if not SLIDE_MIN_MM <= target <= SLIDE_MAX_MM:
+            raise ValueError(
+                f"Motor {motor} top/bottom target {target:.3f} mm is outside "
+                f"{SLIDE_MIN_MM:g}..{SLIDE_MAX_MM:g} mm")
+        return round(round(target / SLIDE_INCREMENT_MM) * SLIDE_INCREMENT_MM, 4)
+
+    actions = [Step3Action("standby", 0.0, 0.0, 0.0, ())]
+    actions.append(Step3Action(
+        "initial_grip", 0.0,
+        corrected_target(3, rows[0]["motor3_target_mm"], 0.0),
+        corrected_target(4, rows[0]["motor4_target_mm"], 0.0),
+        (3, 4)))
+    for row in rows[1:]:
+        travel = -row["motor5_deg"]
+        remaining = (float(travel == 90) if initial_grip_fade_deg == 0 else
+                     max(0.0, 1.0 - abs(travel - 90) / initial_grip_fade_deg))
         actions.append(Step3Action(
-            "feed_start" if index == 0 else "peel_sweep",
-            row["motor5_deg"], row["motor3_target_mm"], row["motor4_target_mm"],
-            (3, 4) if index == 0 else (3, 4, 5),
+            "peel_sweep",
+            row["motor5_deg"],
+            corrected_target(3, row["motor3_target_mm"],
+                                motor3_initial_grip_offset_mm * remaining),
+            corrected_target(4, row["motor4_target_mm"],
+                                motor4_initial_grip_offset_mm * remaining),
+            (3, 4, 5),
         ))
-    actions.append(Step3Action("release", -10.0, 0.0, 0.0, (3, 4)))
+    actions.append(Step3Action("return_to_release", -90.0,
+                               actions[-1].motor3_mm, actions[-1].motor4_mm, (5,)))
+    actions.append(Step3Action("release", -90.0, 0.0, 0.0, (3, 4)))
     actions.append(Step3Action("return_to_origin", 0.0, 0.0, 0.0, (5,)))
     return tuple(actions)
 
 
 def interpolated_feed(actions, motor5_deg):
     """Linearly interpolate both slide targets between frozen 5° sweep samples."""
-    if not -10.0 <= motor5_deg <= 90.0:
+    if not -100.0 <= motor5_deg <= 0.0:
         raise ValueError("Motor 5 angle is outside the peel sweep")
-    samples = [action for action in actions if action.phase in ("feed_start", "peel_sweep")]
-    for upper, lower in zip(samples, samples[1:]):
-        if lower.motor5_deg <= motor5_deg <= upper.motor5_deg:
-            fraction = (upper.motor5_deg - motor5_deg) / 5.0
-            return (round(upper.motor3_mm + fraction * (lower.motor3_mm - upper.motor3_mm), 4),
-                    round(upper.motor4_mm + fraction * (lower.motor4_mm - upper.motor4_mm), 4))
+    samples = [action for action in actions if action.phase in ("initial_grip", "peel_sweep")]
+    for lower, upper in zip(samples, samples[1:]):
+        if upper.motor5_deg <= motor5_deg <= lower.motor5_deg:
+            fraction = (lower.motor5_deg - motor5_deg) / (lower.motor5_deg - upper.motor5_deg)
+            return (round(lower.motor3_mm + fraction * (upper.motor3_mm - lower.motor3_mm), 4),
+                    round(lower.motor4_mm + fraction * (upper.motor4_mm - lower.motor4_mm), 4))
     return samples[-1].motor3_mm, samples[-1].motor4_mm

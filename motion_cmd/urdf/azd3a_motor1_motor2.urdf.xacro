@@ -69,13 +69,13 @@
 
     <joint name="motor4_joint">
       <command_interface name="position">
-        <!-- GUI/guard commands remain 0..20 mm; this is startup margin only. -->
+        <!-- GUI/guard commands are 0..30 mm; small negative startup margin only. -->
         <param name="min">-0.00001</param>
-        <param name="max">0.020</param>
+        <param name="max">0.030</param>
       </command_interface>
       <command_interface name="motor3_position">
         <param name="min">0.0</param>
-        <param name="max">0.020</param>
+        <param name="max">0.030</param>
       </command_interface>
       <command_interface name="motor5_position"/>
       <state_interface name="position"/>

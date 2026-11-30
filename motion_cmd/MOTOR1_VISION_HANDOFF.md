@@ -35,10 +35,11 @@ For a manual input, replace `--offset-from-detector` with
 `--y-offset-mm -10` (giving a 214 mm target at zero extra allowance).
 Override the frame reference with `--frame-center-mm VALUE` only if it is
 remeasured. The script waits up to five seconds for a fresh detector
-value when using the topic. It rejects targets outside the guarded 0..400 mm
-stroke. To command Step 1, Motor 1 must have fresh Operation Enabled feedback
+value when using the topic. It defaults to a 250 mm downward limit; use
+`--max-position-mm VALUE` only after applying and confirming that value in the
+Motor 1 guard. To command Step 1, Motor 1 must have fresh Operation Enabled feedback
 at the measured home position; add `--step insert --execute` only after
-checking the preview. Step 2 still requires an explicit 100..150 mm lift and
+checking the preview. Step 2 requires an explicit positive lift distance and
 feedback at the calculated insertion target.
 
 The camera scale in `centdist4.py` is currently hard-coded to `50/410`
@@ -52,11 +53,11 @@ the separate camera team; the motor side only subscribes to its topic.
 First launch the normal motor GUI manually and confirm Motor 1 is at home,
 the drives are enabled, and the detector is publishing for the fruit being
 processed. The demo script uses the same 204 mm frame reference, 0 mm extra
-allowance, and 150 mm lift as the successful test. From the repository root:
+allowance, and a 155 mm upward lift distance. From the repository root:
 
 ```bash
 source /home/fang/kyutech/azd3a_ws/install/setup.bash
-ros2 run motor_controller yuzu_motor1_reference --offset-from-detector --step demo --lift-mm 150
+ros2 run motor_controller yuzu_motor1_reference --offset-from-detector --step demo --lift-mm 155
 ```
 
 Add `--execute` to that `ros2 run` command to perform both moves after the
@@ -79,7 +80,7 @@ bash scripts/run_motor1_step1_step2_demo.sh --execute
 The script does not start the GUI. It captures one `/yuzu/y_offset_mm` value,
 requires fresh Motor 1 position and Operation Enabled status near the measured
 home position, waits for the guarded command subscriber, commands insertion,
-waits for position feedback to settle, then commands a 150 mm lift using the
+waits for position feedback to settle, then lifts by 155 mm using the
 same captured value. If any check fails, it exits without sending the next
 stage. The final position is the lifted position; returning home is a separate
 operator action. If the workspace is elsewhere, pass `--workspace /path/to/ws`.

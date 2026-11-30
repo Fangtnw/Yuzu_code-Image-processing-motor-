@@ -18,16 +18,20 @@ def build_parser():
                         help="Motor 1 encoder position when holder tip reaches frame center; default 204 mm")
     parser.add_argument("--home-mm", type=float, default=0.0,
                         help="Motor 1 encoder position at the measured home pose")
+    parser.add_argument("--max-position-mm", type=float, default=250.0,
+                        help="Applied Motor 1 downward limit; default 250 mm")
     parser.add_argument("--pierce-depth-mm", type=float, default=3.0,
                         help="Desired depth beneath the original outer yuzu top")
     parser.add_argument("--detector-inset-mm", type=float, default=3.0,
                         help="Depth of the detector's red point beneath the outer top")
     parser.add_argument("--allowance-mm", type=float, default=0.0,
                         help="Additional downward insertion beyond the pierce depth; default 0 mm")
+    parser.add_argument("--placement-offset-mm", type=float, default=0.0,
+                        help="Signed mechanical placement correction; positive moves farther downward")
     parser.add_argument("--offset-multiplier", type=int, choices=(-1, 1), default=-1,
                         help="Motor travel sign for a positive image Y offset; default -1")
     parser.add_argument("--lift-mm", type=float, default=None,
-                        help="Step 2 lift distance, 100..150 mm; required to execute lift")
+                        help="Positive Step 2 upward travel distance; default 155 mm for preview")
     parser.add_argument("--step", choices=("plan", "insert", "lift", "home", "demo"), default="plan",
                         help="demo performs insertion then lift using one captured offset")
     parser.add_argument("--execute", action="store_true",
@@ -67,18 +71,24 @@ def main():
             if rclpy.ok():
                 rclpy.shutdown()
     if args.execute and args.step in ("lift", "demo") and args.lift_mm is None:
-        raise SystemExit("Specify --lift-mm 100..150 explicitly for Step 2 motion")
-    lift_mm = 120.0 if args.lift_mm is None else args.lift_mm
+        raise SystemExit("Specify --lift-mm explicitly for Step 2 motion")
+    lift_mm = 155.0 if args.lift_mm is None else args.lift_mm
     targets = Motor1CameraReference(
         args.frame_center_mm, args.home_mm, args.pierce_depth_mm,
         args.detector_inset_mm, args.allowance_mm, args.offset_multiplier,
+        args.placement_offset_mm,
     ).targets(args.y_offset_mm, lift_mm)
+    if (not math.isfinite(args.max_position_mm) or not 0.0 < args.max_position_mm <= 400.0
+            or any(targets[name] > args.max_position_mm + 1e-6
+                   for name in ("home_position_mm", "insertion_target_mm", "lift_target_mm"))):
+        raise SystemExit(f"Motor 1 target exceeds configured {args.max_position_mm:g} mm downward limit")
     print(f"Camera Y offset {targets['y_offset_mm']:+.4f} mm; "
           f"home {targets['home_position_mm']:.4f} mm; "
           f"frame-center encoder {targets['frame_center_position_mm']:.4f} mm; "
           f"pierce depth {targets['pierce_depth_mm']:.4f} mm; "
           f"detector inset {targets['detector_inset_mm']:.4f} mm; "
-          f"extra allowance {targets['allowance_mm']:.4f} mm")
+          f"extra allowance {targets['allowance_mm']:.4f} mm; "
+          f"placement correction {targets['placement_offset_mm']:+.4f} mm")
     print(f"Motor 1 target, positive downward: Step 1 insert {targets['insertion_target_mm']:.4f} mm; "
           f"Step 2 lift {targets['lift_target_mm']:.4f} mm")
     if not args.execute:

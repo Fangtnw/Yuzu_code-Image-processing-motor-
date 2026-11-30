@@ -44,7 +44,7 @@ export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-21}"
 export ROS_LOCALHOST_ONLY=0
 unset RMW_IMPLEMENTATION CYCLONEDDS_URI
 
-args=(--offset-from-detector --step demo --lift-mm 150)
+args=(--offset-from-detector --step demo --lift-mm 155)
 if [[ "$EXECUTE" -eq 1 ]]; then
   args+=(--execute)
 fi

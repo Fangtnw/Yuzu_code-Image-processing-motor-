@@ -6,7 +6,7 @@ import math
 ANGLE_STEP_DEG = 5
 ANGLES = tuple(range(0, 360, ANGLE_STEP_DEG))
 SLIDE_MIN_MM = 0.0
-SLIDE_MAX_MM = 20.0
+SLIDE_MAX_MM = 30.0
 SLIDE_INCREMENT_MM = 0.0001
 
 
@@ -54,45 +54,53 @@ class ContourFeedProfile:
     def slide_target_mm(self, angle_deg, blade_center_distance_mm=35.0):
         return self._target_from_radius(self.radius_mm(angle_deg), blade_center_distance_mm)
 
-    def _target_from_radius(self, radius_mm, blade_center_distance_mm):
+    def _target_from_radius(self, radius_mm, blade_center_distance_mm,
+                            feed_offset_mm=0.0):
         distance = float(blade_center_distance_mm)
         if not math.isfinite(distance) or distance <= 0:
             raise ValueError("Blade-center distance must be finite and positive")
+        offset = float(feed_offset_mm)
+        if not math.isfinite(offset):
+            raise ValueError("Blade feed correction must be finite")
         # The camera publishes a 3 mm inward-shifted contour. Restore its
         # outer-surface radius, then add only the explicitly requested depth.
-        target = distance - (radius_mm + self.source_inset_mm) + self.peel_depth_mm
+        target = distance - (radius_mm + self.source_inset_mm) + self.peel_depth_mm + offset
         if not SLIDE_MIN_MM <= target <= SLIDE_MAX_MM:
-            raise ValueError(f"Slide target {target:.3f} mm is outside 0..20 mm")
+            raise ValueError(f"Slide target {target:.3f} mm is outside 0..{SLIDE_MAX_MM:g} mm")
         return round(round(target / SLIDE_INCREMENT_MM) * SLIDE_INCREMENT_MM, 4)
 
     def averaged_slide_target_mm(self, first_angle_deg, mirror_angle_deg,
-                                 blade_center_distance_mm=35.0):
+                                 blade_center_distance_mm=35.0, feed_offset_mm=0.0):
         mean_radius = (self.radius_mm(first_angle_deg) +
                        self.radius_mm(mirror_angle_deg)) / 2.0
-        return self._target_from_radius(mean_radius, blade_center_distance_mm)
+        return self._target_from_radius(mean_radius, blade_center_distance_mm, feed_offset_mm)
 
     def targets_at_motor5(self, motor5_deg, camera_angle_direction=1,
                           motor3_center_distance_mm=35.0,
-                          motor4_center_distance_mm=35.0):
+                          motor4_center_distance_mm=35.0,
+                          motor3_offset_mm=0.0, motor4_offset_mm=0.0):
         """Map a Motor 5 sweep target to the two opposing blade rays.
 
-        The operator confirmed that the active blade rays increase from 0°
-        and 180° as Motor 5 sweeps CCW from +90°. ``camera_angle_direction``
+        At Motor 5 = 0°, Motor 3 starts at camera 90° on the right and Motor 4
+        at 270° on the left. During the CCW sweep, Motor 4's primary ray moves
+        upward from 270° through 360°; Motor 3's moves downward from 90°.
+        ``camera_angle_direction``
         remains adjustable for a changed camera mounting or drive direction.
         """
         motor5 = float(motor5_deg)
-        if not math.isfinite(motor5) or not -10.0 <= motor5 <= 90.0:
-            raise ValueError("Motor 5 sweep angle must be within -10..90 degrees")
+        if not math.isfinite(motor5) or not -100.0 <= motor5 <= 0.0:
+            raise ValueError("Motor 5 sweep angle must be within -100..0 degrees")
         if camera_angle_direction not in (-1, 1):
             raise ValueError("Camera angle direction must be +1 or -1")
-        travel_ccw = 90.0 - motor5
-        motor3_angle = (camera_angle_direction * travel_ccw) % 360.0
-        motor4_angle = (180.0 + camera_angle_direction * travel_ccw) % 360.0
-        motor3_mirror_angle = (-camera_angle_direction * travel_ccw) % 360.0
-        motor4_mirror_angle = (180.0 - camera_angle_direction * travel_ccw) % 360.0
+        travel_ccw = -motor5
+        motor3_angle = (90.0 + camera_angle_direction * travel_ccw) % 360.0
+        motor4_angle = (270.0 + camera_angle_direction * travel_ccw) % 360.0
+        motor3_mirror_angle = (90.0 - camera_angle_direction * travel_ccw) % 360.0
+        motor4_mirror_angle = (270.0 - camera_angle_direction * travel_ccw) % 360.0
         try:
             motor3_target = self.averaged_slide_target_mm(
-                motor3_angle, motor3_mirror_angle, motor3_center_distance_mm)
+                motor3_angle, motor3_mirror_angle, motor3_center_distance_mm,
+                motor3_offset_mm)
         except ValueError as error:
             raise ValueError(
                 f"Motor 3 at Motor 5 {motor5:+.0f} degrees, rays "
@@ -100,7 +108,8 @@ class ContourFeedProfile:
             ) from error
         try:
             motor4_target = self.averaged_slide_target_mm(
-                motor4_angle, motor4_mirror_angle, motor4_center_distance_mm)
+                motor4_angle, motor4_mirror_angle, motor4_center_distance_mm,
+                motor4_offset_mm)
         except ValueError as error:
             raise ValueError(
                 f"Motor 4 at Motor 5 {motor5:+.0f} degrees, rays "
