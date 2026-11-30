@@ -72,8 +72,10 @@ protocol are specified in `MOTOR_ROS2_INTERFACE.md`.
   manual jogging has no runtime-relative reference, so check clearance directly.
   After zero capture, `<` increases and `>` decreases the signed target through zero within
   the applied range. Enter a positive angle for CW or a negative angle for CCW;
-  Motor 5 has no separate direction buttons. The buttons step from the
-  displayed target, so monitor live feedback before issuing another move.
+  Motor 5 has no separate direction buttons. The buttons step from fresh
+  measured encoder angle relative to the runtime zero, then update the displayed
+  target. Before zero capture, manual jog steps also start from measured position.
+  A step is rejected when position feedback is missing or stale.
 - The combined launch owns each AZD3A slave once. Slave 0 contains physical
   Axes 1/2/3 (Motors 1/2/6); slave 1 contains physical Axes 4/5/6
   (Motors 4/3/5).
@@ -176,7 +178,8 @@ until the backend shuts down.
 
 The Operation sequence tab has eight actions: Motor 6 index, camera/fixed-data
 snapshot, Motor 1 pierce, Motor 1 lift, Motor 2 rotation, Motor 5 peeler
-setup check at 0°, coordinated Motors 3/4/5 contour peel, and Motor 1 return home.
+setup at the selected side/top start, coordinated Motors 3/4/5 contour peel,
+and Motor 1 return home.
 The Motor 2 rotation stage uses the editable **Motor 2 speed (rpm)**
 (default 250 rpm), **Motor 2 direction** (CCW or CW; default CCW), and the
 manual Motor 2 acceleration/deceleration entries.
@@ -188,6 +191,12 @@ repeated watchdog commands; the GUI sends repeated zero-speed commands after
 the peel completes, on a failed stage, or when the sequence stops. A selected
 Motor 2 rotation step can be run individually; use **Stop Motor 2** or
 **Stop motors** if the peel step will not follow.
+
+**Peel orbit mode** defaults to **Side start (0°)**: setup checks Motor 5 at
+0°, then the peel grips at 0°, sweeps to −100°, returns to −90°, and retracts.
+Choose **Top start (−90°)** to have setup move Motor 5 to −90° with the slides
+retracted; the peel grips there, sweeps to +10°, returns to 0°, and retracts.
+Both modes use the saved contour and end with Motor 5 at its 0° origin.
 
 **Run full sequence** starts at the conveyor index
 and automatically runs the remaining actions one by one. It waits for the
@@ -212,10 +221,12 @@ step was skipped for a test. **Execute selected step** can also run placement
 or contour peeling from this saved snapshot after their usual motor position
 checks pass. Capture does not freeze the other Operator inputs.
 The Operation sequence tab displays a scrollable 25-row plan after capture:
-Motor 5 setup check at 0°, an initial grip at 0°, and 20 later contour feed
-angles with Motor 3/4 ray pairs and slide targets. Motor 5 returns from -100°
-to -90° with the slides held at their final feed targets, the slides retract
-at -90°, and Motor 5 returns to 0° at 20 rpm (120°/s). The Manual control
+Motor 5 setup at the selected start angle, an initial grip there, and 20 later contour feed
+angles with Motor 3/4 ray pairs and slide targets. In default side-start mode,
+Motor 5 returns from -100° to -90° with the slides held at their final feed
+targets, the slides retract at -90°, and Motor 5 returns to 0° at 20 rpm
+(120°/s). In top-start mode it returns from +10° to 0°, then retracts there.
+The Manual control
 panel's Motor 5 cap remains 150 rpm, with a 20 rpm manual default. Within the
 sequence, the final return uses 20 rpm.
 Editing blade center distances, contour corrections, or top/bottom offsets
@@ -239,9 +250,10 @@ insertion target and moves upward by the selected distance.
 each blade's computed feed target. Positive values feed farther inward and
 negative values retract farther. **Motor 3/4 top/bottom offset (mm, +in)**
 adds a separate correction centered at Motor 5 -90°, where Motor 3 averages
-the 180°/0° rays and Motor 4 averages the 0°/180° rays. It does not alter
-the initial grip at 0°. The **Top/bottom offset fade** sets the ramp angle
-on each side of -90°: 5° by default, or 0° to apply it only at the -90° sample.
+the 180°/0° rays and Motor 4 averages the 0°/180° rays. The side-start grip
+at 0° has no top/bottom offset; the top-start grip at −90° receives the full
+offset. The **Top/bottom offset fade** sets the ramp angle around −90°: 5°
+by default, or 0° to apply it only at the −90° sample.
 **Initial grip hold before sweep (s)** sets an optional pause after Motors 3/4
 reach their grip targets. It defaults to 0 seconds and accepts 0..30 seconds.
 **Motor 3/4 peel lag limit (mm)** sets the allowed measured tracking error
@@ -250,7 +262,7 @@ stops the sequence. A larger value tolerates more delay between the blade
 positions and planned contour.
 The Motor 5 sweep speed is prepared before the grip command, so no fixed
 pause is added after the grip reaches target.
-**Motor 5 sweep speed (deg/s)** controls the normal 0° to -100° peel sweep.
+**Motor 5 sweep speed (deg/s)** controls normal sweep motion in either orbit.
 **Motor 5 fade speed (deg/s)** controls the slower region around the -90°
 top/bottom offset, from 1°/s up to the normal sweep speed (default 5°/s).
 The coordinator requests the slower speed before entering the offset ramp

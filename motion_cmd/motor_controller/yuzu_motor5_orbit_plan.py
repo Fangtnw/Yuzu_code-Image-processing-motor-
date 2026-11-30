@@ -14,8 +14,9 @@ class OrbitWaypoint:
     update_slides: bool = False
 
 
-def orbit_waypoints(clockwise_sign=1, step_deg=5, overshoot_deg=10):
-    """Grip at zero, sweep CCW to -100°, return to -90°, release, then home.
+def orbit_waypoints(clockwise_sign=1, step_deg=5, overshoot_deg=10,
+                    mode="side"):
+    """Plan the default side-start or optional top-start orbit.
 
     ``clockwise_sign`` must match the measured physical CW-positive wiring.
     The first waypoint requires the operator to have captured zero at the
@@ -31,6 +32,18 @@ def orbit_waypoints(clockwise_sign=1, step_deg=5, overshoot_deg=10):
         raise ValueError("step_deg must divide 90, overshoot_deg, and the 100-degree sweep")
     if overshoot_deg > 90:
         raise ValueError("orbit exceeds the Motor 5 -180 degree guard")
+    if mode not in ("side", "top"):
+        raise ValueError("Orbit mode must be side or top")
+
+    if mode == "top":
+        waypoints = [OrbitWaypoint("top_setup", -clockwise_sign * 90),
+                     OrbitWaypoint("slides_feed_in", -clockwise_sign * 90, True)]
+        for angle in range(-90 + step_deg, overshoot_deg + 1, step_deg):
+            waypoints.append(OrbitWaypoint("peel_sweep_cw", clockwise_sign * angle, True))
+        waypoints.extend((OrbitWaypoint("return_to_release", 0),
+                          OrbitWaypoint("slides_retract", 0),
+                          OrbitWaypoint("return_to_origin", 0)))
+        return tuple(waypoints)
 
     waypoints = [OrbitWaypoint("side_zero", 0),
                  OrbitWaypoint("slides_feed_in", 0, True)]

@@ -29,6 +29,16 @@ def fade_speed_region(angle_deg, fade_deg, normal_speed_deg_s, fade_speed_deg_s)
     return "normal"
 
 
+def orbit_speed_region(angle_deg, mode, fade_deg, normal_speed_deg_s,
+                       fade_speed_deg_s):
+    if mode == "side":
+        return fade_speed_region(angle_deg, fade_deg, normal_speed_deg_s,
+                                 fade_speed_deg_s)
+    if mode == "top":
+        return "fade" if angle_deg <= -90.0 + max(5, fade_deg) else "normal"
+    raise ValueError("Orbit mode must be side or top")
+
+
 @dataclass(frozen=True)
 class Step3Action:
     phase: str
@@ -43,12 +53,17 @@ def build_step3_actions(data, motor3_center_mm=35.0, motor4_center_mm=35.0,
                         motor3_offset_mm=0.0, motor4_offset_mm=0.0,
                         motor3_initial_grip_offset_mm=0.0,
                         motor4_initial_grip_offset_mm=0.0,
-                        initial_grip_fade_deg=5):
-    """Validate all rays/targets, then plan grip, CCW sweep, release, home."""
+                        initial_grip_fade_deg=5, mode="side"):
+    """Validate all rays/targets, then plan the selected peel orbit."""
+    if mode not in ("side", "top"):
+        raise ValueError("Orbit mode must be side or top")
     rows = build_rows(data, motor3_center_mm, motor4_center_mm,
                       source_inset_mm, peel_depth_mm,
-                      motor3_offset_mm, motor4_offset_mm)
-    if len(rows) != 21 or rows[0]["motor5_deg"] != 0 or rows[-1]["motor5_deg"] != -100:
+                      motor3_offset_mm, motor4_offset_mm, mode=mode)
+    start_angle = 0.0 if mode == "side" else -90.0
+    end_angle = -100.0 if mode == "side" else 10.0
+    release_angle = -90.0 if mode == "side" else 0.0
+    if len(rows) != 21 or rows[0]["motor5_deg"] != start_angle or rows[-1]["motor5_deg"] != end_angle:
         raise ValueError("Unexpected Motor 5 orbit waypoint sequence")
     if (isinstance(initial_grip_fade_deg, bool) or
             not isinstance(initial_grip_fade_deg, int) or
@@ -66,11 +81,14 @@ def build_step3_actions(data, motor3_center_mm=35.0, motor4_center_mm=35.0,
                 f"{SLIDE_MIN_MM:g}..{SLIDE_MAX_MM:g} mm")
         return round(round(target / SLIDE_INCREMENT_MM) * SLIDE_INCREMENT_MM, 4)
 
-    actions = [Step3Action("standby", 0.0, 0.0, 0.0, ())]
+    actions = [Step3Action("standby" if mode == "side" else "top_setup", start_angle, 0.0, 0.0,
+                           () if mode == "side" else (5,))]
     actions.append(Step3Action(
-        "initial_grip", 0.0,
-        corrected_target(3, rows[0]["motor3_target_mm"], 0.0),
-        corrected_target(4, rows[0]["motor4_target_mm"], 0.0),
+        "initial_grip", start_angle,
+        corrected_target(3, rows[0]["motor3_target_mm"],
+                         motor3_initial_grip_offset_mm if mode == "top" else 0.0),
+        corrected_target(4, rows[0]["motor4_target_mm"],
+                         motor4_initial_grip_offset_mm if mode == "top" else 0.0),
         (3, 4)))
     for row in rows[1:]:
         travel = -row["motor5_deg"]
@@ -85,21 +103,22 @@ def build_step3_actions(data, motor3_center_mm=35.0, motor4_center_mm=35.0,
                                 motor4_initial_grip_offset_mm * remaining),
             (3, 4, 5),
         ))
-    actions.append(Step3Action("return_to_release", -90.0,
+    actions.append(Step3Action("return_to_release", release_angle,
                                actions[-1].motor3_mm, actions[-1].motor4_mm, (5,)))
-    actions.append(Step3Action("release", -90.0, 0.0, 0.0, (3, 4)))
-    actions.append(Step3Action("return_to_origin", 0.0, 0.0, 0.0, (5,)))
+    actions.append(Step3Action("release", release_angle, 0.0, 0.0, (3, 4)))
+    actions.append(Step3Action("return_to_origin", 0.0, 0.0, 0.0,
+                               (5,) if mode == "side" else ()))
     return tuple(actions)
 
 
 def interpolated_feed(actions, motor5_deg):
     """Linearly interpolate both slide targets between frozen 5° sweep samples."""
-    if not -100.0 <= motor5_deg <= 0.0:
-        raise ValueError("Motor 5 angle is outside the peel sweep")
     samples = [action for action in actions if action.phase in ("initial_grip", "peel_sweep")]
+    if not min(samples[0].motor5_deg, samples[-1].motor5_deg) <= motor5_deg <= max(samples[0].motor5_deg, samples[-1].motor5_deg):
+        raise ValueError("Motor 5 angle is outside the peel sweep")
     for lower, upper in zip(samples, samples[1:]):
-        if upper.motor5_deg <= motor5_deg <= lower.motor5_deg:
-            fraction = (lower.motor5_deg - motor5_deg) / (lower.motor5_deg - upper.motor5_deg)
+        if min(lower.motor5_deg, upper.motor5_deg) <= motor5_deg <= max(lower.motor5_deg, upper.motor5_deg):
+            fraction = (motor5_deg - lower.motor5_deg) / (upper.motor5_deg - lower.motor5_deg)
             return (round(lower.motor3_mm + fraction * (upper.motor3_mm - lower.motor3_mm), 4),
                     round(lower.motor4_mm + fraction * (upper.motor4_mm - lower.motor4_mm), 4))
     return samples[-1].motor3_mm, samples[-1].motor4_mm

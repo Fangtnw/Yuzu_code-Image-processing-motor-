@@ -7,7 +7,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "motion_cmd"))
 from motor_controller.yuzu_contour_feed import ContourFeedProfile  # noqa: E402
 from motor_controller.yuzu_contour_feed_preview import build_rows  # noqa: E402
-from motor_controller.yuzu_step3_plan import build_step3_actions, fade_speed_region, interpolated_feed  # noqa: E402
+from motor_controller.yuzu_step3_plan import build_step3_actions, fade_speed_region, orbit_speed_region, interpolated_feed  # noqa: E402
 
 
 def profile_data(radius=17.0):
@@ -25,6 +25,8 @@ class ContourFeedTests(unittest.TestCase):
         self.assertEqual(fade_speed_region(-100, 10, 150, 5), "fade")
         self.assertEqual(fade_speed_region(-96, 5, 30, 5), "normal")
         self.assertEqual(fade_speed_region(-85, 0, 30, 5), "fade")
+        self.assertEqual(orbit_speed_region(-90, "top", 10, 30, 5), "fade")
+        self.assertEqual(orbit_speed_region(-79, "top", 10, 30, 5), "normal")
 
     def test_start_uses_camera_90_and_270_from_35_mm(self):
         profile = ContourFeedProfile(profile_data())
@@ -169,6 +171,29 @@ class ContourFeedTests(unittest.TestCase):
                           for angle in (-85, -90, -95)], [15, 19, 15])
         with self.assertRaisesRegex(ValueError, "Top/bottom offset fade"):
             build_step3_actions(profile_data(), initial_grip_fade_deg=7)
+
+    def test_top_start_grips_at_minus_90_and_fades_offset_during_cw_sweep(self):
+        actions = build_step3_actions(profile_data(), mode="top",
+                                      motor3_initial_grip_offset_mm=3.0,
+                                      motor4_initial_grip_offset_mm=2.0,
+                                      initial_grip_fade_deg=10)
+        self.assertEqual((actions[0].phase, actions[0].motor5_deg, actions[0].command_motors),
+                         ("top_setup", -90.0, (5,)))
+        self.assertEqual((actions[1].motor5_deg, actions[1].motor3_mm, actions[1].motor4_mm),
+                         (-90.0, 18.0, 17.0))
+        self.assertEqual(interpolated_feed(actions, -85), (16.5, 16.0))
+        self.assertEqual(interpolated_feed(actions, -80), (15.0, 15.0))
+        self.assertEqual((actions[-4].motor5_deg, actions[-3].motor5_deg,
+                          actions[-2].motor5_deg, actions[-1].motor5_deg),
+                         (10.0, 0.0, 0.0, 0.0))
+        self.assertEqual(actions[-1].command_motors, ())
+        top_rows = build_rows(profile_data(), mode="top")
+        self.assertEqual((top_rows[0]["motor3_contour_angle_deg"],
+                          top_rows[0]["motor3_mirror_angle_deg"],
+                          top_rows[0]["motor4_contour_angle_deg"],
+                          top_rows[0]["motor4_mirror_angle_deg"]),
+                         (180, 0, 0, 180))
+        self.assertEqual(top_rows[-1]["motor4_contour_angle_deg"], 260)
 
     def test_step3_plan_returns_before_retracting_slides(self):
         actions = build_step3_actions(profile_data())

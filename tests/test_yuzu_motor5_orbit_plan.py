@@ -23,6 +23,15 @@ class Motor5OrbitPlanTests(unittest.TestCase):
         self.assertEqual((plan[-1].phase, plan[-1].motor5_target_deg),
                          ("return_to_origin", 0))
 
+    def test_top_start_sweeps_clockwise_after_setup(self):
+        plan = orbit_waypoints(mode="top")
+        self.assertEqual([(item.phase, item.motor5_target_deg) for item in plan[:3]],
+                         [("top_setup", -90), ("slides_feed_in", -90),
+                          ("peel_sweep_cw", -85)])
+        self.assertEqual([item.motor5_target_deg for item in plan
+                          if item.phase == "peel_sweep_cw"], list(range(-85, 11, 5)))
+        self.assertEqual([item.motor5_target_deg for item in plan[-3:]], [0, 0, 0])
+
     def test_rejects_old_motor_direction_mapping(self):
         with self.assertRaises(ValueError):
             orbit_waypoints(clockwise_sign=-1)

@@ -7,11 +7,12 @@ contour radii for peeling feed. The GUI's current Operation Sequence tab
 indexes Motor 6, captures camera data after the conveyor stops, pierces and
 lifts with Motor 1, starts Motor 2 rotation in the selected direction, checks Motor 5 at its 0°
 origin in a separate peeler setup step, runs the coordinated Motor 3/4/5 peel,
-stops Motor 2, then returns Motor 1 home. The peel step sweeps Motor 5
-counterclockwise from 0° to -100° after the initial grip settles. The added
-grip offsets fade out during the first 5°; it then follows the captured 5°
-contour, returns Motor 5 to -90° with the slides at their final feed targets,
-retracts both slides, and returns Motor 5 to 0° at 20 rpm. See
+stops Motor 2, then returns Motor 1 home. By default the peel grips at 0°,
+sweeps Motor 5 counterclockwise to -100°, returns to -90°, retracts both
+slides, then returns Motor 5 to 0° at 20 rpm. The alternate top-start mode
+moves to -90° in setup, grips there, sweeps clockwise to +10°, returns to 0°,
+then retracts. The top/bottom offsets are centered at Motor 5 -90° in either
+mode. See
 [MOTOR5_PEEL_ORBIT.md](MOTOR5_PEEL_ORBIT.md).
 
 ## Current machine roles

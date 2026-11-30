@@ -137,7 +137,7 @@ class Motor5PositionGuard(Node):
         if self.command_position is None or self.measured_position is None:
             self.get_logger().error("REJECTED Motor 5 manual step: no valid feedback yet")
             return
-        target = self.command_position + math.radians(step_deg)
+        target = self.measured_position + math.radians(step_deg)
         if (self.origin is not None and
                 not self.min_angle_deg - 1e-8 <= math.degrees(target - self.origin) <= MAX_ANGLE_DEG + 1e-8):
             self.get_logger().error(

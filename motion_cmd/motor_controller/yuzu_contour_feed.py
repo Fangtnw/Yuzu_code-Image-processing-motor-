@@ -82,14 +82,15 @@ class ContourFeedProfile:
         """Map a Motor 5 sweep target to the two opposing blade rays.
 
         At Motor 5 = 0°, Motor 3 starts at camera 90° on the right and Motor 4
-        at 270° on the left. During the CCW sweep, Motor 4's primary ray moves
-        upward from 270° through 360°; Motor 3's moves downward from 90°.
+        at 270° on the left. During the side-start CCW sweep, Motor 4's primary
+        ray moves upward from 270° through 360°; Motor 3's moves downward.
+        The top-start CW sweep uses the same absolute mapping from -90° to +10°.
         ``camera_angle_direction``
         remains adjustable for a changed camera mounting or drive direction.
         """
         motor5 = float(motor5_deg)
-        if not math.isfinite(motor5) or not -100.0 <= motor5 <= 0.0:
-            raise ValueError("Motor 5 sweep angle must be within -100..0 degrees")
+        if not math.isfinite(motor5) or not -100.0 <= motor5 <= 10.0:
+            raise ValueError("Motor 5 sweep angle must be within -100..+10 degrees")
         if camera_angle_direction not in (-1, 1):
             raise ValueError("Camera angle direction must be +1 or -1")
         travel_ccw = -motor5

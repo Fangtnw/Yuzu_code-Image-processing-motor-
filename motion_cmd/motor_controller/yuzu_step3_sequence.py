@@ -7,7 +7,7 @@ import time
 
 from .yuzu_step3_plan import (MAX_SWEEP_SPEED_DEG_S, Step3Action,
                               build_step3_actions, fade_speed_boundaries,
-                              fade_speed_region, interpolated_feed)
+                              orbit_speed_region, interpolated_feed)
 
 FINAL_RETURN_SPEED_RPM = 20.0
 FINAL_RETURN_SPEED_DEG_S = FINAL_RETURN_SPEED_RPM * 6.0
@@ -17,7 +17,9 @@ def parser():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--execute", action="store_true", help="Send motor targets; default only previews")
     p.add_argument("--phase", choices=("all", "setup", "peel"), default="all",
-                   help="setup verifies 0° without motion; peel starts at 0°; all runs both")
+                   help="setup checks side 0° or moves to top -90°; peel starts there; all runs both")
+    p.add_argument("--orbit-mode", choices=("side", "top"), default="side",
+                   help="side grips at 0°; top moves to -90° before gripping")
     p.add_argument("--motor3-center-mm", type=float, default=35.0)
     p.add_argument("--motor4-center-mm", type=float, default=35.0)
     p.add_argument("--motor3-speed-mm-s", type=float, default=40.0)
@@ -155,7 +157,9 @@ def main():
     motion_started = False
     try:
         if args.phase == "setup":
-            actions = (Step3Action("standby", 0.0, 0.0, 0.0, ()),)
+            actions = (Step3Action("standby" if args.orbit_mode == "side" else "top_setup",
+                                   0.0 if args.orbit_mode == "side" else -90.0,
+                                   0.0, 0.0, () if args.orbit_mode == "side" else (5,)),)
         else:
             if args.contour_file:
                 with open(args.contour_file, encoding="utf-8") as handle:
@@ -172,7 +176,7 @@ def main():
                                           args.motor4_offset_mm,
                                           args.motor3_initial_grip_offset_mm,
                                           args.motor4_initial_grip_offset_mm,
-                                          args.initial_grip_fade_deg)
+                                          args.initial_grip_fade_deg, mode=args.orbit_mode)
             print(f"Frozen 72-ray contour; phase {args.phase}; outer-surface feed depth "
                   f"{args.peel_depth_mm:g} mm", flush=True)
         preview_actions = actions[1:] if args.phase == "peel" else actions
@@ -186,19 +190,24 @@ def main():
         deadline = time.monotonic() + args.contour_timeout_s
         while time.monotonic() < deadline:
             rclpy.spin_once(node, timeout_sec=0.1)
-            required = () if args.phase == "setup" else (3, 4, 5)
+            required = (() if args.orbit_mode == "side" else (5,)) if args.phase == "setup" else (3, 4, 5)
+            speed_ready = ((args.phase == "setup" and args.orbit_mode == "side") or
+                           (node.speed_pub.get_subscription_count() > 0 and
+                            (args.phase == "setup" or all(
+                                pub.get_subscription_count() > 0
+                                for pub in node.slide_speed_pubs.values()))))
             if (node.feedback_ok() and node.motor5_min_deg is not None
                     and all(node.pubs[motor].get_subscription_count() > 0
                                            for motor in required)
-                    and (args.phase == "setup" or (node.speed_pub.get_subscription_count() > 0
-                         and all(pub.get_subscription_count() > 0
-                                 for pub in node.slide_speed_pubs.values())))):
+                    and speed_ready):
                 break
         else:
             raise RuntimeError("Missing fresh enabled motor feedback, runtime zero, or guarded command/speed subscriber; restart the Motor 5 guard with updated code")
-        if args.phase != "setup" and node.motor5_min_deg > -100.0:
-            raise RuntimeError(f"Motor 5 CCW limit {node.motor5_min_deg:g}° excludes the -100° peel target")
-        expected_angle = 0.0
+        minimum_needed = -100.0 if args.orbit_mode == "side" else -90.0
+        if (args.phase != "setup" or args.orbit_mode == "top") and node.motor5_min_deg > minimum_needed:
+            raise RuntimeError(f"Motor 5 CCW limit {node.motor5_min_deg:g}° excludes the {minimum_needed:g}° target")
+        expected_angle = (-90.0 if args.phase == "peel" and args.orbit_mode == "top"
+                          else 0.0)
         if (abs(node.positions[3]) > 0.05 or abs(node.positions[4]) > 0.05
                 or abs(node.relative_angle() - expected_angle) > 0.1):
             raise RuntimeError(f"Start requires M3/M4 at 0 mm and M5 at {expected_angle:g}°; got "
@@ -208,7 +217,7 @@ def main():
             action_speed = (FINAL_RETURN_SPEED_DEG_S if action.phase == "return_to_origin"
                             else args.sweep_speed_deg_s)
             travel_s = (abs(action.motor5_deg - node.relative_angle()) / action_speed
-                        if 5 in action.command_motors and args.phase != "setup" else 0.0)
+                        if 5 in action.command_motors else 0.0)
             for motor, speed in ((3, args.motor3_speed_mm_s), (4, args.motor4_speed_mm_s)):
                 if motor in action.command_motors:
                     target_mm = action.motor3_mm if motor == 3 else action.motor4_mm
@@ -233,6 +242,13 @@ def main():
         for index, action in enumerate(initial_actions, 1):
             if not node.feedback_ok():
                 raise RuntimeError("Drive feedback stale or drive not enabled; sequence stopped")
+            if action.phase == "top_setup":
+                node.speed_pub.publish(Float64(data=args.sweep_speed_deg_s))
+                ready_at = time.monotonic() + 0.25
+                while time.monotonic() < ready_at:
+                    rclpy.spin_once(node, timeout_sec=0.05)
+                if not node.feedback_ok():
+                    raise RuntimeError("Feedback stale before top-start setup")
             if action.phase == "initial_grip":
                 node.speed_pub.publish(Float64(data=args.sweep_speed_deg_s))
                 node.slide_speed_pubs[3].publish(Float64(data=args.motor3_speed_mm_s))
@@ -251,7 +267,8 @@ def main():
             print(f"Completed {index}/{len(actions)}: {action.phase} M5 {action.motor5_deg:+g} deg", flush=True)
 
         if args.phase == "setup":
-            print("Peeler setup check complete: Motor 5 at 0°, slides at 0 mm.", flush=True)
+            print(f"Peeler setup complete: Motor 5 at {actions[0].motor5_deg:+g}°, "
+                  "slides at 0 mm.", flush=True)
             return
 
         if args.initial_grip_hold_s:
@@ -266,21 +283,30 @@ def main():
         # positions; the 0.3° look-ahead compensates for guard and ROS latency.
         if not node.feedback_ok():
             raise RuntimeError("Feedback stale before continuous sweep")
-        speed_region = fade_speed_region(0.0, args.initial_grip_fade_deg,
-                                         args.sweep_speed_deg_s,
-                                         args.fade_sweep_speed_deg_s)
+        sweep_start = actions[1].motor5_deg
+        sweep_end = actions[-4]
+        end_angle = sweep_end.motor5_deg
+        sweep_direction = 1.0 if end_angle > sweep_start else -1.0
+        speed_region = orbit_speed_region(sweep_start, args.orbit_mode,
+                                          args.initial_grip_fade_deg,
+                                          args.sweep_speed_deg_s,
+                                          args.fade_sweep_speed_deg_s)
         if speed_region == "fade":
             node.speed_pub.publish(Float64(data=args.fade_sweep_speed_deg_s))
             rclpy.spin_once(node, timeout_sec=0.1)
-        node.pubs[5].publish(Float64(data=-100.0))
-        sweep_end = actions[-4]
+        node.pubs[5].publish(Float64(data=end_angle))
         sweep_started_at = time.monotonic()
-        fade_entry, fade_exit = fade_speed_boundaries(args.initial_grip_fade_deg,
-                                                       args.sweep_speed_deg_s,
-                                                       args.fade_sweep_speed_deg_s)
-        slow_degrees = max(0.0, min(0.0, fade_entry) - max(-100.0, fade_exit))
-        estimated_sweep_s = ((100.0 - slow_degrees) / args.sweep_speed_deg_s
-                             + slow_degrees / args.fade_sweep_speed_deg_s)
+        if args.orbit_mode == "side":
+            fade_entry, fade_exit = fade_speed_boundaries(args.initial_grip_fade_deg,
+                                                           args.sweep_speed_deg_s,
+                                                           args.fade_sweep_speed_deg_s)
+            slow_degrees = max(0.0, min(0.0, fade_entry) - max(-100.0, fade_exit))
+            estimated_sweep_s = ((100.0 - slow_degrees) / args.sweep_speed_deg_s
+                                 + slow_degrees / args.fade_sweep_speed_deg_s)
+        else:
+            slow_degrees = min(100.0, max(5, args.initial_grip_fade_deg))
+            estimated_sweep_s = ((100.0 - slow_degrees) / args.sweep_speed_deg_s
+                                 + slow_degrees / args.fade_sweep_speed_deg_s)
         deadline = time.monotonic() + max(args.waypoint_timeout_s,
                                           estimated_sweep_s + 8.0)
         stable_at = None
@@ -290,11 +316,12 @@ def main():
             if not node.feedback_ok():
                 raise RuntimeError("Feedback stale or drive disabled during continuous sweep")
             angle = node.relative_angle()
-            if angle < -100.5 or angle > 0.5:
+            if angle < min(sweep_start, end_angle) - 0.5 or angle > max(sweep_start, end_angle) + 0.5:
                 raise RuntimeError(f"Motor 5 left sweep bounds at {angle:.2f} deg")
-            next_region = fade_speed_region(angle, args.initial_grip_fade_deg,
-                                            args.sweep_speed_deg_s,
-                                            args.fade_sweep_speed_deg_s)
+            next_region = orbit_speed_region(angle, args.orbit_mode,
+                                              args.initial_grip_fade_deg,
+                                              args.sweep_speed_deg_s,
+                                              args.fade_sweep_speed_deg_s)
             if next_region != speed_region:
                 speed_region = next_region
                 selected_speed = (args.fade_sweep_speed_deg_s if speed_region == "fade"
@@ -302,7 +329,9 @@ def main():
                 node.speed_pub.publish(Float64(data=selected_speed))
                 print(f"Motor 5 {speed_region} speed {selected_speed:g} deg/s "
                       f"at {angle:+.2f} deg", flush=True)
-            desired = interpolated_feed(actions, max(-100.0, min(0.0, angle - 0.3)))
+            lookahead_angle = angle + sweep_direction * 0.3
+            desired = interpolated_feed(actions, max(min(sweep_start, end_angle),
+                                                      min(max(sweep_start, end_angle), lookahead_angle)))
             now = time.monotonic()
             if (now - sweep_started_at > 0.5 and
                     (abs(node.positions[3] - desired[0]) > args.contour_lag_limit_mm or
@@ -316,7 +345,7 @@ def main():
                 node.pubs[3].publish(Float64(data=desired[0]))
                 node.pubs[4].publish(Float64(data=desired[1]))
                 last_send = now
-            if abs(angle + 100.0) <= 0.1:
+            if abs(angle - end_angle) <= 0.1:
                 # At the endpoint command exact final feed targets and wait.
                 node.pubs[3].publish(Float64(data=sweep_end.motor3_mm))
                 node.pubs[4].publish(Float64(data=sweep_end.motor4_mm))
@@ -328,7 +357,7 @@ def main():
                     stable_at = None
         else:
             raise RuntimeError("Continuous sweep did not settle; sequence stopped")
-        print("Completed continuous 0 to -100 deg contour sweep", flush=True)
+        print(f"Completed continuous {sweep_start:g} to {end_angle:g} deg contour sweep", flush=True)
 
         # The return to release uses the normal sweep speed, even if the
         # offset region extends to the -100° endpoint.

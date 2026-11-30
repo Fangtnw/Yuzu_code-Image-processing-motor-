@@ -582,6 +582,7 @@ class YuzuOperatorGui:
             ("Initial grip hold before sweep (s)", "0.0"),
             ("Motor 2 speed (rpm)", "250.0"),
             ("Motor 2 direction", "CCW"),
+            ("Peel orbit mode", "Side start (0°)"),
             ("Motor 5 sweep speed (deg/s)", "10.0"),
             ("Motor 5 fade speed (deg/s)", "5.0"),
             ("Motor 3/4 peel lag limit (mm)", "5.0"),
@@ -591,9 +592,11 @@ class YuzuOperatorGui:
             display_label = (label + " · backend fixed" if label.startswith("Step 1 · Motor 6 positioning distance")
                              else label)
             ttk.Label(settings, text=display_label).grid(row=row // 2, column=(row % 2) * 2, sticky="w", padx=4, pady=3)
-            entry = (ttk.Combobox(settings, width=10, values=("CCW", "CW"), state="readonly")
-                     if label == "Motor 2 direction" else ttk.Entry(settings, width=12))
-            if label == "Motor 2 direction":
+            choices = {"Motor 2 direction": ("CCW", "CW"),
+                       "Peel orbit mode": ("Side start (0°)", "Top start (−90°)")}
+            entry = (ttk.Combobox(settings, width=18, values=choices[label], state="readonly")
+                     if label in choices else ttk.Entry(settings, width=12))
+            if label in choices:
                 entry.set(default)
             else:
                 entry.insert(0, default)
@@ -609,6 +612,8 @@ class YuzuOperatorGui:
                          "Top/bottom offset fade (deg, 0=point)"):
                 entry.bind("<KeyRelease>", self._refresh_operation_contour_plan)
                 entry.bind("<FocusOut>", self._refresh_operation_contour_plan)
+            if label == "Peel orbit mode":
+                entry.bind("<<ComboboxSelected>>", self._refresh_operation_contour_plan)
         source_row = ttk.Frame(parent)
         source_row.pack(fill="x", pady=(0, 6))
         ttk.Label(source_row, text="Data source:").pack(side="left")
@@ -628,8 +633,8 @@ class YuzuOperatorGui:
             "3. Yuzu placement — Motor 1 pierce using saved offset",
             "4. Lift yuzu — Motor 1 rise by selected distance",
             "5. Rotate yuzu — Motor 2 selected direction",
-            "6. Peeler setup — verify Motor 5 at 0° and slides retracted",
-            "7. Peel contour — grip at 0°, sweep to −100°, return −90°, release, home",
+            "6. Peeler setup — selected side/top start, slides retracted",
+            "7. Peel contour — selected orbit, return, release, home",
             "8. Motor 1 return home",
         )
         self.operation_steps = steps
@@ -686,7 +691,7 @@ class YuzuOperatorGui:
         equation_frame = ttk.LabelFrame(plan_frame, text="Motor 3/4 distance command")
         equation_frame.pack(fill="x", pady=(8, 0))
         for equation in (
-            "Sweep travel θ = −Motor 5 angle (θ = 0° at grip).",
+            "Camera travel θ = −Motor 5 angle (θ = 0° at side start; θ = 90° at top start).",
             "Motor 3 rays: 90° + θ and 90° − θ; Motor 4 rays: 270° + θ and 270° − θ (mod 360°).",
             "Average radius r = [√(dx₁² + dy₁²) + √(dx₂² + dy₂²)] / 2.",
             "Motor 3/4 target (mm) = center distance − (r + 3 mm camera inset)"
@@ -702,6 +707,13 @@ class YuzuOperatorGui:
     def _operation_value(self, label: str) -> str:
         return self.operation_entries[label].get()
 
+    def _operation_orbit_mode(self) -> str:
+        choice = self._operation_value("Peel orbit mode")
+        modes = {"Side start (0°)": "side", "Top start (−90°)": "top"}
+        if choice not in modes:
+            raise ValueError("Peel orbit mode must be Side start or Top start")
+        return modes[choice]
+
     def _operation_contour_plan_rows(self):
         """Calculate the displayed path from the saved contour and current inputs."""
         contour = self.operation_snapshot["contour"]
@@ -712,17 +724,18 @@ class YuzuOperatorGui:
         motor3_grip = float(self._operation_value("Motor 3 top/bottom offset (mm, +in)"))
         motor4_grip = float(self._operation_value("Motor 4 top/bottom offset (mm, +in)"))
         fade = int(self._operation_value("Top/bottom offset fade (deg, 0=point)"))
+        mode = self._operation_orbit_mode()
         options = dict(motor3_offset_mm=motor3_offset, motor4_offset_mm=motor4_offset)
         actions = build_step3_actions(
             contour, motor3_center, motor4_center, **options,
             motor3_initial_grip_offset_mm=motor3_grip,
             motor4_initial_grip_offset_mm=motor4_grip,
-            initial_grip_fade_deg=fade)
-        feed_rows = build_rows(contour, motor3_center, motor4_center, **options)
+            initial_grip_fade_deg=fade, mode=mode)
+        feed_rows = build_rows(contour, motor3_center, motor4_center, **options, mode=mode)
         feed_by_angle = {feed["motor5_deg"]: feed for feed in feed_rows}
         rows = [("Setup", f"{actions[0].motor5_deg:+.0f}", "—", "0.0000", "—", "0.0000")]
-        start_feed = feed_by_angle[0.0]
-        rows.append(("Initial grip", "+0",
+        start_feed = feed_by_angle[actions[1].motor5_deg]
+        rows.append(("Initial grip", f"{actions[1].motor5_deg:+.0f}",
                      f"{start_feed['motor3_contour_angle_deg']:.0f}/{start_feed['motor3_mirror_angle_deg']:.0f}",
                      f"{actions[1].motor3_mm:.4f}",
                      f"{start_feed['motor4_contour_angle_deg']:.0f}/{start_feed['motor4_mirror_angle_deg']:.0f}",
@@ -761,8 +774,9 @@ class YuzuOperatorGui:
         for row in rows:
             tree.insert("", "end", values=row)
         self.operation_contour_plan_status.set(
-            f"{self.operation_snapshot['source']} snapshot: grip at 0° and 20 contour feed targets, "
-            "then return to −90°, retract, and return home. Editing blade inputs updates this preview.")
+            f"{self.operation_snapshot['source']} snapshot: grip at {rows[1][1]}° and 20 contour feed targets, "
+            f"then return to {rows[-3][1]}°, retract, and finish at origin. "
+            "Editing blade inputs updates this preview.")
 
     def _motor1_max_mm(self) -> float:
         return getattr(self.node, "motor1_max_limit_mm", None) or AXIS1_DEFAULT_MAX_MM
@@ -1097,11 +1111,20 @@ class YuzuOperatorGui:
                 self.status_text.set(f"Motor 2 {direction} rotation requested at {rpm:.1f} rpm; watchdog active.")
                 return
             elif step == 5:
+                orbit_mode = self._operation_orbit_mode()
+                setup_speed = float(self._operation_value("Motor 5 sweep speed (deg/s)"))
+                if not math.isfinite(setup_speed) or not 1.0 <= setup_speed <= MAX_SWEEP_SPEED_DEG_S:
+                    raise ValueError(f"Motor 5 sweep speed must be 1..{MAX_SWEEP_SPEED_DEG_S:g} deg/s")
+                if orbit_mode == "top" and self._motor5_min_deg() > -90.0:
+                    raise ValueError("Motor 5 CCW limit must be at or below −90° for top-start setup")
                 command = [sys.executable, "-u", "-m", "motor_controller.yuzu_step3_sequence",
-                           "--phase", "setup", "--execute"]
+                           "--phase", "setup", "--orbit-mode", orbit_mode,
+                           "--sweep-speed-deg-s", str(setup_speed), "--execute"]
             elif step == 6:
-                if self._motor5_min_deg() > -100.0:
-                    raise ValueError("Motor 5 CCW limit must be at or below −100° for this peel path")
+                orbit_mode = self._operation_orbit_mode()
+                minimum_needed = -100.0 if orbit_mode == "side" else -90.0
+                if self._motor5_min_deg() > minimum_needed:
+                    raise ValueError(f"Motor 5 CCW limit must be at or below −{abs(minimum_needed):g}° for this peel path")
                 motor3_center = float(self._operation_value("Motor 3 center distance (mm)"))
                 motor4_center = float(self._operation_value("Motor 4 center distance (mm)"))
                 motor3_speed = float(self._operation_value("Motor 3 peel speed (mm/s)"))
@@ -1131,13 +1154,14 @@ class YuzuOperatorGui:
                                     motor4_offset_mm=motor4_offset,
                                     motor3_initial_grip_offset_mm=motor3_grip,
                                     motor4_initial_grip_offset_mm=motor4_grip,
-                                    initial_grip_fade_deg=fade)
+                                    initial_grip_fade_deg=fade, mode=orbit_mode)
                 with tempfile.NamedTemporaryFile("w", suffix=".json", prefix="yuzu_contour_",
                                                  delete=False) as handle:
                     json.dump(self.operation_snapshot["contour"], handle)
                     self.operation_contour_file = handle.name
                 command = [sys.executable, "-u", "-m", "motor_controller.yuzu_step3_sequence",
-                           "--phase", "peel", "--contour-file", self.operation_contour_file,
+                           "--phase", "peel", "--orbit-mode", orbit_mode,
+                           "--contour-file", self.operation_contour_file,
                            "--motor3-center-mm", str(motor3_center),
                            "--motor4-center-mm", str(motor4_center),
                            "--motor3-speed-mm-s", str(motor3_speed),
@@ -1650,6 +1674,11 @@ class YuzuOperatorGui:
             " · monitor feedback for completion")
 
     def step_motor5(self, direction):
+        if (self.node.motor5_position_rad is None
+                or not math.isfinite(self.node.motor5_position_rad)
+                or not self.node.feedback_is_fresh_for("motor5")):
+            messagebox.showerror("Motor 5 step", "Motor 5 step requires fresh position feedback.")
+            return
         if self.motor5_origin_rad is None:
             if not self.apply_motor5_manual_speed():
                 return
@@ -1666,8 +1695,10 @@ class YuzuOperatorGui:
             )
             return
         try:
+            measured_angle_deg = math.degrees(
+                self.node.motor5_position_rad - self.motor5_origin_rad)
             target = stepped_motor5_target(
-                float(self.motor5_entry.get()), float(self.motor5_step_entry.get()),
+                measured_angle_deg, float(self.motor5_step_entry.get()),
                 direction, MOTOR5_HARD_ANGLE_DEG,
             )
         except ValueError as error:

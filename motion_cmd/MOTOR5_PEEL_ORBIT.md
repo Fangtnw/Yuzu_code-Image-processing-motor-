@@ -5,7 +5,7 @@ on physical Axis 6. A live 5° direction test established that a **positive**
 signed Motor 5 target rotates physically **clockwise**. At Motor 5's runtime
 zero, the peeler is at the side-of-yuzu origin pose.
 
-## Current test sequence (2026-11-18)
+## Default side-start sequence
 
 1. With Motors 3/4 at 0 mm, verify Motor 5 is at its **0° origin**. The setup
    step sends no Motor 5 movement command.
@@ -31,6 +31,18 @@ zero, the peeler is at the side-of-yuzu origin pose.
 `motor_controller/yuzu_motor5_orbit_plan.py` generates this order without
 publishing motor commands. The previous +90° to -10° to 0° orbit was tested
 with the slides retracted. The reversed orbit has not yet been verified on hardware.
+
+## Selectable top-start sequence
+
+Choose **Top start (−90°)** in the Operation sequence tab. The setup step
+moves Motor 5 from its 0° side origin to −90° while Motors 3/4 stay at 0 mm.
+The peel step requires that −90° start, grips using the top/bottom 0°/180°
+camera ray pairs, then sweeps clockwise through −85°, −80°, ... +10°.
+The top/bottom offset is applied at the initial −90° grip and fades out over
+the selected angle; the Motor 5 fade speed applies at the start of this sweep.
+At +10°, Motor 5 returns to 0° while the slides hold their final feed targets.
+The slides then retract at 0°. The final origin check sends no additional
+Motor 5 movement command. **Side start (0°)** remains the default.
 
 ## Camera points and slide targets
 

@@ -21,13 +21,14 @@ def build_parser():
                         help="Signed Motor 3 mechanical feed correction; positive moves inward")
     parser.add_argument("--motor4-offset-mm", type=float, default=0.0,
                         help="Signed Motor 4 mechanical feed correction; positive moves inward")
+    parser.add_argument("--orbit-mode", choices=("side", "top"), default="side")
     parser.add_argument("--timeout-s", type=float, default=5.0)
     return parser
 
 
 def build_rows(data, motor3_center_mm=35.0, motor4_center_mm=35.0,
                source_inset_mm=3.0, peel_depth_mm=0.0,
-               motor3_offset_mm=0.0, motor4_offset_mm=0.0):
+               motor3_offset_mm=0.0, motor4_offset_mm=0.0, mode="side"):
     profile = ContourFeedProfile(data, source_inset_mm, peel_depth_mm)
     return tuple(
         profile.targets_at_motor5(
@@ -37,7 +38,7 @@ def build_rows(data, motor3_center_mm=35.0, motor4_center_mm=35.0,
             motor3_offset_mm=motor3_offset_mm,
             motor4_offset_mm=motor4_offset_mm,
         )
-        for waypoint in orbit_waypoints()
+        for waypoint in orbit_waypoints(mode=mode)
         if waypoint.update_slides
     )
 
@@ -72,7 +73,8 @@ def main():
         try:
             rows = build_rows(node.data, args.motor3_center_mm, args.motor4_center_mm,
                               args.source_inset_mm, args.peel_depth_mm,
-                              args.motor3_offset_mm, args.motor4_offset_mm)
+                              args.motor3_offset_mm, args.motor4_offset_mm,
+                              mode=args.orbit_mode)
         except ValueError as error:
             raise SystemExit(f"Contour feed preview rejected: {error}") from error
     finally:
