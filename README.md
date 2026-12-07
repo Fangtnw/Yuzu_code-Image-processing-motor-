@@ -1,6 +1,6 @@
 # Yuzu Peeler Motor Control
 
-ROS 2 Humble application for the six-motor Yuzu peeler prototype. The project
+ROS 2 Humble application for the seven-motor Yuzu peeler prototype. The project
 uses `ros2_control`, the ICube EtherCAT driver, CiA-402 drives, and an IgH
 EtherCAT master. The operator GUI provides guarded manual control and an
 operator-configurable peeling sequence.
@@ -12,7 +12,7 @@ not a substitute for a machine safety system. Keep the physical emergency
 power cutoff accessible, test with the mechanism clear, and run only one
 EtherCAT ROS launch at a time.
 
-Motion is intentionally locked until the GUI sees fresh feedback and all six
+Motion is intentionally locked until the GUI sees fresh feedback and all seven
 drives report CiA-402 Operation Enabled (`(statusword & 0x006F) == 0x0027`).
 
 ## Bundle layout
@@ -152,13 +152,14 @@ sha256sum -c SHA256SUMS
 
 ## Current integrated axes
 
-The current GUI and operation sequence keep logical Motor 1–6 names; the
+The current GUI keeps logical Motor 1–7 names; the operation sequence still
+uses Motors 1–6 while Motor 7 transfer endpoints are being commissioned. The
 backend maps those roles to the physical controller ports. See
 [`motion_cmd/AXIS_WIRING.md`](motion_cmd/AXIS_WIRING.md) before rebuilding or
 commissioning after a harness change.
 
 The preferred public command topics use `/yuzu/motor1` through
-`/yuzu/motor6`, with units in the target topic names. Earlier `motor*` and
+`/yuzu/motor7`, with units in the target topic names. Earlier `motor*` and
 `axis1`/`axis2` command topics remain available for existing commissioning
 scripts. New integrations should use the `/yuzu/motor*` contract in
 [`motion_cmd/MOTOR_ROS2_INTERFACE.md`](motion_cmd/MOTOR_ROS2_INTERFACE.md).
@@ -171,6 +172,7 @@ scripts. New integrations should use the `/yuzu/motor*` contract in
 | 4 | peeling-depth slide | mm | 0–20 mm, 32 mm/s (80% of 40 mm/s actuator maximum) |
 | 5 | peeler index | degrees from runtime zero | ±180°, 120 rpm (80% of 150 rpm output maximum) |
 | 6 | conveyor | mm/s and indexed distance steps | 90 mm/s (about 40.35 rpm), 140 mm per step |
+| 7 | pickup-to-peeler transfer slide | mm relative to startup zero, positive toward peeler | ±0.5 mm at 1 mm/s during commissioning; full transfer locked pending endpoints and Motor 1 clearance |
 
 Motor 1 ramps to/from its 600 mm/s cap in about 1.33 s using 450 mm/s². Motors 2–6 use
 0.5 s profiles: Motor 2 665.6 rpm/s; Motors 3/4 64 mm/s²; Motor 5 240 rpm/s;

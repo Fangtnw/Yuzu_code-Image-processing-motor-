@@ -1,4 +1,4 @@
-# Physical ports 4/5/6: peeling slide, gripping slide, rotary index.
+# Physical ports 4/5/6: transfer slide, gripping slide, rotary index.
 # See AXIS_WIRING.md before changing a port assignment.
 vendor_id: 0x000002BE
 product_id: 0x000013AF
@@ -9,7 +9,8 @@ rpdo:
   - index: 0x1600
     channels:
       - {index: 0x6040, sub_index: 0, type: uint16, default: 0}
-      - {index: 0x607a, sub_index: 0, type: int32, command_interface: position, factor: 10000000.0, default: .nan}
+      # Negative scale makes positive machine travel point toward the peeler.
+      - {index: 0x607a, sub_index: 0, type: int32, command_interface: position, factor: -833333.3333333334, default: .nan}
       - {index: 0x6060, sub_index: 0, type: int8, default: 8}
   - index: 0x1610
     channels:
@@ -25,8 +26,8 @@ rpdo:
 tpdo:
   - index: 0x1a00
     channels:
-      - {index: 0x6041, sub_index: 0, type: uint16, state_interface: motor4_status}
-      - {index: 0x6064, sub_index: 0, type: int32, state_interface: position, factor: 0.0000001}
+      - {index: 0x6041, sub_index: 0, type: uint16, state_interface: motor7_status}
+      - {index: 0x6064, sub_index: 0, type: int32, state_interface: position, factor: -0.0000012}
       - {index: 0x6061, sub_index: 0, type: int8}
   - index: 0x1a11
     channels:

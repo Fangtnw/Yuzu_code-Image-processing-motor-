@@ -1,4 +1,4 @@
-"""Launch the integrated six-motor Yuzu peeler control system and GUI."""
+"""Launch the integrated seven-motor Yuzu peeler control system and GUI."""
 
 from pathlib import Path
 
@@ -69,6 +69,13 @@ def generate_launch_description() -> LaunchDescription:
             package="controller_manager",
             executable="spawner",
             condition=backend_enabled,
+            arguments=["motor7_raw_position_controller", "-c", "/controller_manager"],
+            output="screen",
+        ),
+        Node(
+            package="controller_manager",
+            executable="spawner",
+            condition=backend_enabled,
             arguments=["motor3_raw_position_controller", "-c", "/controller_manager"],
             output="screen",
         ),
@@ -113,6 +120,12 @@ def generate_launch_description() -> LaunchDescription:
         Node(
             package="motor_controller",
             executable="azd3a_motor4_position_guard",
+            condition=backend_enabled,
+            output="screen",
+        ),
+        Node(
+            package="motor_controller",
+            executable="motor7_position_guard",
             condition=backend_enabled,
             output="screen",
         ),

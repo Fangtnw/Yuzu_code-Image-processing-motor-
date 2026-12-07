@@ -1,8 +1,9 @@
 <?xml version="1.0"?>
-<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="azd3a_motor1_motor2_motor4_motor6">
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="yuzu_seven_motor">
   <link name="base_link"/>
   <link name="motor1_table"/>
   <link name="motor4_table"/>
+  <link name="motor7_table"/>
 
   <!--
     One composite ros2_control joint represents three internal axes of the same
@@ -26,12 +27,21 @@
     <limit lower="-0.00001" upper="0.030" velocity="0.040" effort="10.0"/>
   </joint>
 
+  <joint name="motor7_joint" type="prismatic">
+    <parent link="base_link"/>
+    <child link="motor7_table"/>
+    <axis xyz="1 0 0"/>
+    <!-- Current absolute ABZO coordinate is about +0.19 m after sign reversal.
+         The Motor 7 guard permits only ±0.5 mm from its startup position. -->
+    <limit lower="-10.0" upper="10.0" velocity="0.600" effort="70.0"/>
+  </joint>
+
   <ros2_control name="AZD3A_motor1_motor2" type="system">
     <hardware>
       <plugin>ethercat_driver/EthercatDriver</plugin>
       <param name="master_id">0</param>
       <param name="control_frequency">200</param>
-      <param name="number_of_physical_drives">2</param>
+      <param name="number_of_physical_drives">3</param>
     </hardware>
 
     <joint name="motor1_motor2">
@@ -67,11 +77,12 @@
       </ec_module>
     </joint>
 
-    <joint name="motor4_joint">
+    <joint name="motor7_joint">
       <command_interface name="position">
-        <!-- GUI/guard commands are 0..30 mm; small negative startup margin only. -->
-        <param name="min">-0.00001</param>
-        <param name="max">0.030</param>
+        <!-- Absolute ABZO coordinate is not the machine zero. The guard
+             enforces the commissioned ±0.5 mm startup-relative envelope. -->
+        <param name="min">-10.0</param>
+        <param name="max">10.0</param>
       </command_interface>
       <command_interface name="motor3_position">
         <param name="min">0.0</param>
@@ -81,16 +92,16 @@
       <state_interface name="position"/>
       <state_interface name="motor3_position"/>
       <state_interface name="motor5_position"/>
-      <state_interface name="motor4_status"/>
+      <state_interface name="motor7_status"/>
       <state_interface name="motor3_status"/>
       <state_interface name="motor5_status"/>
 
-      <ec_module name="azd3a_motor4_motor3_motor5">
+      <ec_module name="azd3a_motor7_motor3_motor5">
         <plugin>ethercat_generic_plugins/EcCiA402Drive</plugin>
         <param name="alias">0</param>
         <param name="position">1</param>
         <!--
-          The Motor 4 application guard owns startup synchronization: it
+          The Motor 7 application guard owns startup synchronization: it
           follows live feedback until the first operator command and rejects
           commands before feedback exists. Do not enable the plugin's finite
           startup latch here; concurrent controller startup can leave that
@@ -102,6 +113,22 @@
         <param name="tertiary_cia402_object_index_offset">0x1000</param>
         <param name="tertiary_mode_of_operation">8</param>
         <param name="slave_config">$(find motor_controller)/config/azd3a_motor4_motor6_slave.yaml</param>
+      </ec_module>
+    </joint>
+
+    <joint name="motor4_joint">
+      <command_interface name="position">
+        <param name="min">-0.00001</param>
+        <param name="max">0.030</param>
+      </command_interface>
+      <state_interface name="position"/>
+      <state_interface name="motor4_status"/>
+      <ec_module name="azd_ked_motor4">
+        <plugin>ethercat_generic_plugins/EcCiA402Drive</plugin>
+        <param name="alias">0</param>
+        <param name="position">2</param>
+        <param name="mode_of_operation">8</param>
+        <param name="slave_config">$(find motor_controller)/config/azd_ked_motor4_slave.yaml</param>
       </ec_module>
     </joint>
   </ros2_control>

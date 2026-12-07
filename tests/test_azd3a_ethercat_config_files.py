@@ -280,14 +280,15 @@ class Azd3aEthercatConfigFileTests(unittest.TestCase):
         self.assertIn("Move Motor 3", text)
         self.assertIn('DynamicJointState, "/dynamic_joint_states"', text)
 
-    def test_integrated_controller_chain_positions_match_restored_cable_order(self):
+    def test_integrated_controller_chain_positions_match_seven_motor_wiring(self):
         import re
         xacro = (MOTION_CMD / "urdf" / "azd3a_motor1_motor2.urdf.xacro").read_text(encoding="utf-8")
         modules = dict(re.findall(r'<ec_module name="([^"]+)">(.*?)</ec_module>', xacro, re.S))
         self.assertIn('<param name="position">0</param>', modules["azd3a_motor1_motor2"])
-        self.assertIn('<param name="position">1</param>', modules["azd3a_motor4_motor3_motor5"])
-        motor4_block = xacro.split('<joint name="motor4_joint">', 1)[1]
-        self.assertEqual(motor4_block.split('</joint>', 1)[0].count('<param name="max">0.030</param>'), 2)
+        self.assertIn('<param name="position">1</param>', modules["azd3a_motor7_motor3_motor5"])
+        self.assertIn('<param name="position">2</param>', modules["azd_ked_motor4"])
+        self.assertIn("azd_ked_motor4_slave.yaml", modules["azd_ked_motor4"])
+        self.assertIn("azd3a_motor4_motor6_slave.yaml", modules["azd3a_motor7_motor3_motor5"])
 
     def test_combined_backend_uses_all_three_slave0_axes(self):
         slave_text = (MOTION_CMD / "config" / "azd3a_motor1_motor2_slave.yaml").read_text(encoding="utf-8").lower()
@@ -300,22 +301,25 @@ class Azd3aEthercatConfigFileTests(unittest.TestCase):
         self.assertIn("command_interface: position", slave_text)
         self.assertIn("command_interface: velocity", slave_text)
         self.assertIn("command_interface: motor6_position", slave_text)
-        self.assertIn('<param name="number_of_physical_drives">2</param>', xacro_text)
+        self.assertIn('<param name="number_of_physical_drives">3</param>', xacro_text)
         self.assertIn('<param name="secondary_cia402_object_index_offset">0x0800</param>', xacro_text)
         self.assertIn('<param name="secondary_mode_of_operation">9</param>', xacro_text)
         self.assertIn('<param name="tertiary_cia402_object_index_offset">0x1000</param>', xacro_text)
         self.assertIn('<param name="tertiary_mode_of_operation">8</param>', xacro_text)
         control_block = xacro_text.split('<ros2_control', 1)[1]
-        motor1_block, motor4_block = control_block.split('<joint name="motor4_joint">', 1)
+        motor1_block, remainder = control_block.split('<joint name="motor7_joint">', 1)
+        motor7_block, motor4_block = remainder.split('<joint name="motor4_joint">', 1)
         self.assertNotIn('name="motor5_position"', motor1_block)
-        self.assertIn('<command_interface name="motor5_position"/>', motor4_block)
-        self.assertIn('<state_interface name="motor5_position"/>', motor4_block)
+        self.assertIn('<command_interface name="motor5_position"/>', motor7_block)
+        self.assertIn('<state_interface name="motor5_position"/>', motor7_block)
         self.assertIn('<state_interface name="motor6_position"/>', motor1_block)
-        self.assertIn('<state_interface name="motor3_position"/>', motor4_block)
+        self.assertIn('<state_interface name="motor3_position"/>', motor7_block)
         self.assertIn(
             '<param name="tertiary_cia402_object_index_offset">0x1000</param>',
-            motor4_block,
+            motor7_block,
         )
+        self.assertIn('<state_interface name="motor4_status"/>', motor4_block)
+        self.assertNotIn('name="motor3_position"', motor4_block)
         self.assertIn('<param name="position">1</param>', xacro_text)
         self.assertIn("azd3a_motor4_motor6_slave.yaml", xacro_text)
         self.assertIn('<param name="secondary_cia402_object_index_offset">0x0800</param>', xacro_text)
@@ -325,6 +329,7 @@ class Azd3aEthercatConfigFileTests(unittest.TestCase):
         self.assertIn("motor2_raw_velocity_controller", controller_text)
         self.assertIn("motor3_raw_position_controller", controller_text)
         self.assertIn("motor4_raw_position_controller", controller_text)
+        self.assertIn("motor7_raw_position_controller", controller_text)
         self.assertIn("motor6_raw_position_controller", controller_text)
         self.assertIn('"max_acceleration_m_s2": 0.225', launch_text)
         self.assertIn('"max_rpm": 416.0', launch_text)
@@ -335,6 +340,16 @@ class Azd3aEthercatConfigFileTests(unittest.TestCase):
         self.assertIn('"max_rpm": 60.0', launch_text)
         self.assertIn('"max_acceleration_rpm_s": 120.0', launch_text)
         self.assertIn('executable="yuzu_peeler_gui"', launch_text)
+
+    def test_motor7_and_relocated_motor4_have_distinct_drive_scales(self):
+        motor7 = (MOTION_CMD / "config" / "azd3a_motor4_motor6_slave.yaml").read_text(encoding="utf-8")
+        motor4 = (MOTION_CMD / "config" / "azd_ked_motor4_slave.yaml").read_text(encoding="utf-8")
+        self.assertIn("product_id: 0x000013AF", motor7)
+        self.assertIn("command_interface: position, factor: -833333.3333333334", motor7)
+        self.assertIn("state_interface: position, factor: -0.0000012", motor7)
+        self.assertIn("product_id: 0x000013E5", motor4)
+        self.assertIn("command_interface: position, factor: 10000000.0", motor4)
+        self.assertIn("state_interface: position, factor: 0.0000001", motor4)
 
     def test_motor3_combined_guard_is_absolute_feedback_synchronized_and_bounded(self):
         guard_text = (

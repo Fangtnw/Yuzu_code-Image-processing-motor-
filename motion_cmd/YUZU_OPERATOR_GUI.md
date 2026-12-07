@@ -2,11 +2,11 @@
 
 # Yuzu Peeler Operator GUI
 
-The operator panel controls guarded public interfaces for all six machine
-motors across the two AZD3A controllers. It never publishes directly to
+The operator panel controls guarded public interfaces for all seven machine
+motors across two AZD3A controllers and one single-axis AZD-KED. It never publishes directly to
 raw ros2_control topics. It shows per-axis ROS feedback freshness and guard
 topic connections and drive statuswords. Motion readiness requires fresh
-feedback and all six drives in Operation Enabled. This software indication
+feedback and all seven drives in Operation Enabled. This software indication
 is not an independent safety interlock or a substitute for a hardware stop.
 The external GUI topic names, message types, units, and conveyor request
 protocol are specified in `MOTOR_ROS2_INTERFACE.md`.
@@ -76,9 +76,22 @@ protocol are specified in `MOTOR_ROS2_INTERFACE.md`.
   measured encoder angle relative to the runtime zero, then update the displayed
   target. Before zero capture, manual jog steps also start from measured position.
   A step is rejected when position feedback is missing or stale.
-- The combined launch owns each AZD3A slave once. Slave 0 contains physical
-  Axes 1/2/3 (Motors 1/2/6); slave 1 contains physical Axes 4/5/6
-  (Motors 4/3/5).
+- Motor 7 has an upper-row manual panel using the absolute encoder coordinate:
+  0 mm at home near the conveyor and positive travel toward the peeler, up to
+  400 mm. The operator confirmed that the encoder reads about 190 mm at the
+  middle of the slider and 0 mm at home. The panel has editable maximum
+  position (0..400 mm), speed, absolute target, step, and return-home controls.
+  Its default speed is 450 mm/s, adjustable while stopped up to 600 mm/s,
+  with 225 mm/s² acceleration and deceleration, matching Motor 1. A move
+  requires fresh Motor 1 feedback in the operator-set
+  clearance range, default 0..150 mm. The Motor 7 panel lets the operator
+  set that upper limit from 0 to 400 mm. The backend stops a move if
+  Motor 1 leaves the allowed range or its feedback goes stale. The
+  **Run full sequence** button remains disabled until the transfer step is
+  implemented and validated on the assembled mechanism.
+- The combined launch owns each slave once. Slave 0 contains physical
+  Axes 1/2/3 (Motors 1/2/6); slave 1 contains Axes 4/5/6 (Motors 7/3/5);
+  the single-axis slave 2 contains Motor 4 (physical Axis 7).
 Commands may be issued step by step or concurrently when the machine sequence
 eventually requires it.
 
@@ -93,7 +106,7 @@ sources and calculations are in `vendor/oriental_motor/MOTOR_SPEED_SOURCES.md`.
 ## Build and run
 
 ```bash
-cd ~/yuzu_ws
+cd ~/kyutech/azd3a_ws
 source /opt/ros/humble/setup.bash
 colcon build --packages-select motor_controller
 source install/setup.bash
@@ -105,7 +118,9 @@ Start the combined backend and GUI:
 ros2 launch motor_controller yuzu_peeler.launch.py
 ```
 
-This launch starts the integrated backend and GUI for all six motors.
+This launch starts the integrated backend and GUI for all seven motors. The
+three-slave mapping requires live feedback/identity validation before any
+motion command; Motor 4's new drive has not yet been moved under this launch.
 
 To inspect the GUI while EtherCAT and motor controllers are disconnected, run:
 

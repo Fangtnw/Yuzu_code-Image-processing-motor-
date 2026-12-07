@@ -1,0 +1,59 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="motor7_commissioning">
+  <link name="base_link"/>
+  <link name="slave0_table"/>
+  <link name="motor7_table"/>
+  <link name="slave2_table"/>
+  <joint name="slave0_passive_joint" type="prismatic">
+    <parent link="base_link"/><child link="slave0_table"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="-1" upper="1" velocity="1" effort="1"/>
+  </joint>
+  <joint name="motor7_joint" type="prismatic">
+    <parent link="base_link"/><child link="motor7_table"/>
+    <axis xyz="1 0 0"/>
+    <!-- Wide joint range accepts the current raw ABZO coordinate; guard is
+         limited to a 0.5 mm startup-relative envelope. -->
+    <limit lower="-10" upper="10" velocity="0.001" effort="70"/>
+  </joint>
+  <joint name="slave2_passive_joint" type="prismatic">
+    <parent link="base_link"/><child link="slave2_table"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="-1" upper="1" velocity="1" effort="1"/>
+  </joint>
+  <ros2_control name="motor7_commissioning" type="system">
+    <hardware>
+      <plugin>ethercat_driver/EthercatDriver</plugin>
+      <param name="master_id">0</param>
+      <param name="control_frequency">200</param>
+      <param name="number_of_physical_drives">3</param>
+    </hardware>
+    <joint name="slave0_passive_joint">
+      <state_interface name="position"/>
+      <ec_module name="slave0_passive">
+        <plugin>ethercat_generic_plugins/GenericEcSlave</plugin>
+        <param name="alias">0</param><param name="position">0</param>
+        <param name="slave_config">$(find motor_controller)/config/azd3a_slave0_passive_keepalive.yaml</param>
+      </ec_module>
+    </joint>
+    <joint name="motor7_joint">
+      <command_interface name="position"/>
+      <state_interface name="position"/>
+      <state_interface name="statusword"/>
+      <ec_module name="motor7_slave1_axis1">
+        <plugin>ethercat_generic_plugins/EcCiA402Drive</plugin>
+        <param name="alias">0</param><param name="position">1</param>
+        <param name="mode_of_operation">8</param>
+        <param name="slave_config">$(find motor_controller)/config/motor7_commissioning_slave.yaml</param>
+      </ec_module>
+    </joint>
+    <joint name="slave2_passive_joint">
+      <state_interface name="position"/>
+      <ec_module name="slave2_passive">
+        <plugin>ethercat_generic_plugins/GenericEcSlave</plugin>
+        <param name="alias">0</param><param name="position">2</param>
+        <param name="slave_config">$(find motor_controller)/config/azd_ked_slave2_passive_keepalive.yaml</param>
+      </ec_module>
+    </joint>
+  </ros2_control>
+</robot>

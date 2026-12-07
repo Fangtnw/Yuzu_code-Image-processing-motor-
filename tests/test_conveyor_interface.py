@@ -468,6 +468,12 @@ class ConveyorGuiTests(unittest.TestCase):
         gui.operation_step_index = 0
         gui._update_operation_step_text = lambda: None
 
+    def test_full_sequence_waits_for_motor7_transfer_commissioning(self):
+        self.assertFalse(self.module.MOTOR7_TRANSFER_READY)
+        self.gui.operation_run_full()
+        self.assertFalse(self.gui.operation_auto_running)
+        self.assertIn("Motor 7 transfer endpoints", self.errors[-1])
+
     def test_motor3_and_4_gui_accept_30_mm_and_reject_more(self):
         for align in (self.module.aligned_motor3_position_mm,
                       self.module.aligned_motor4_position_mm):
@@ -978,6 +984,9 @@ class ConveyorGuiTests(unittest.TestCase):
         self.assertFalse(gui.operation_auto_running)
 
     def test_full_sequence_button_starts_with_only_conveyor_index(self):
+        # Retain coverage of the legacy path while production full-cycle
+        # entry remains disabled until Motor 7 transfer is implemented.
+        self.module.MOTOR7_TRANSFER_READY = True
         gui = self.gui
         gui.operation_steps = ("conveyor", "capture", "pierce", "lift", "spin", "setup", "peel", "home")
         gui.operation_snapshot = {"old": True}

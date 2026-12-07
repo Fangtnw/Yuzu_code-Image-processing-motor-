@@ -117,11 +117,12 @@ def main():
             statuses = {}
             for joint, interfaces in zip(msg.joint_names, msg.interface_values):
                 for name, value in zip(interfaces.interface_names, interfaces.values):
-                    if joint == "motor4_joint" and name == "motor3_position":
+                    if joint == "motor7_joint" and name == "motor3_position":
                         values[3] = value * 1000
-                    elif joint == "motor4_joint" and name == "motor5_position":
+                    elif joint == "motor7_joint" and name == "motor5_position":
                         values[5] = value
-                    elif joint == "motor4_joint" and name in ("motor3_status", "motor4_status", "motor5_status"):
+                    elif ((joint == "motor7_joint" and name in ("motor3_status", "motor5_status"))
+                          or (joint == "motor4_joint" and name == "motor4_status")):
                         statuses[int(name[5])] = int(value)
             if len(values) == 2 and len(statuses) == 3 and all(math.isfinite(v) for v in values.values()):
                 self.positions.update(values)

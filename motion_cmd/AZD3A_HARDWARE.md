@@ -4,6 +4,96 @@
 port assignments below are dated commissioning history and include earlier
 harness configurations.
 
+For the `ec_master` startup failure after the 2026-11-30 automatic kernel
+update, see [`ETHERCAT_KERNEL_REBUILD.md`](ETHERCAT_KERNEL_REBUILD.md).
+
+## Motor 7 horizontal transfer slide (catalog and first commissioning, 2026-12-07)
+
+Motor 7 carries the Motor 1/Motor 2 pickup assembly from the conveyor to the
+peeling mechanism and back for release. The provided photos show the motor
+label `AZM46AK` and actuator parameter label `EZSM4LD040AZAK`. The integrated
+software maps it to controller 2, EtherCAT slave position 1, local Axis 1 (physical Axis
+4), replacing Motor 4. Motor 4 moves to controller 3, observed slave position
+2, its single local axis (physical Axis 7). The operator's 2026-12-07
+`ethercat slaves` output identified this third drive as `AZD-KED rev0001`,
+whereas slaves 0 and 1 are `AZD3A-KED rev0301`; all were PREOP. See
+[`AXIS_WIRING.md`](AXIS_WIRING.md). Motor 7's slave 1 axis 1 responded to a
+small physical move. Motor 4's new slave 2 port has not yet been moved under
+the integrated seven-motor launch.
+The full slave-2 identity is vendor `0x000002BE`, product `0x000013E5`,
+revision `0x00000001`; it is a different, single-axis drive from the first
+two (`0x000013AF`, revision `0x01110301`). Its live electronic gear settings
+were subsequently read as A=B=1.
+The operator subsequently read slave 2's default PDO map in PREOP: RxPDO
+`0x1600` contains controlword `0x6040`, target position `0x607A`, and mode
+`0x6060`; TxPDO `0x1A00` contains statusword `0x6041`, actual position
+`0x6064`, and mode display `0x6061`. This matches the standard single-axis
+CiA-402 object layout, but does not establish live scaling or motion readiness.
+
+| Item | Value | Evidence |
+| --- | --- | --- |
+| Motor model | `AZM46AK` | Provided motor nameplate photo; also confirmed as the motor for the EZSM4...AZAK family by the Oriental Motor operating manual below |
+| Actuator model | `EZSM4LD040AZAK` | Provided actuator parameter label photo; exact-model Oriental Motor product page below |
+| Motor nameplate | 0.36°/step, 2.04 VDC, 1.48 A, insulation class A, IP66 | Provided motor nameplate photo; these winding values are not the driver supply specification |
+| Actuator type | EZS Series motorized linear slide; reversed left-side motor; DC input; no electromagnetic brake | Exact-model product page |
+| Actuator frame | 74 mm wide × 50 mm high | Exact-model product page |
+| Ball-screw lead | 12 mm travel per motor revolution | Exact-model product page and model designation |
+| Nominal stroke | 400 mm | Exact-model product page; usable installed travel still needs measurement |
+| Maximum speed | 600 mm/s | Exact-model product page; catalog maximum, not an approved machine speed |
+| Maximum horizontal transportable mass | 15 kg | Exact-model product page; verify the combined moving assembly mass and mounting orientation |
+| Thrust / push force | 70 N thrust / 100 N push force | Exact-model product page; distinct catalog ratings |
+| Repeat positioning accuracy | ±0.02 mm | Exact-model product page |
+| Traveling parallelism | 0.03 mm | Exact-model product page |
+| AZ encoder type | Battery-free absolute encoder with closed-loop control | Exact-model product page |
+| Drive electronic gearing / counts per mm | A=B=1 observed; 833.333333 counts/mm provisional; +0.100 mm test yielded +0.0984 mm measured | Live SDO and measured small move; full-travel scaling still unverified |
+| Positive travel direction, home, usable soft limits | Integrated GUI positive toward peeler; absolute encoder 0 mm at home near conveyor, 0..400 mm command range | Operator confirmed encoder reads about 190 mm midway and 0 mm at home; full assembled travel still requires validation |
+| Software speed and acceleration/deceleration | 1 mm/s and 5 mm/s² manual test profile | Integrated guard; machine-safe full-transfer profile pending |
+| EtherCAT slave identity and port order | Slave 2: `AZD-KED rev0001`, vendor `0x000002BE`, product `0x000013E5`, revision `0x00000001`, PREOP | Operator's `ethercat slaves -v` output; motor attachment still pending |
+
+On 2026-12-07, read-only SDO uploads of `0x6091:01` (electronic gear A)
+and `0x6091:02` (electronic gear B) returned **1/1 on slave 1 local Axis 1**
+(planned Motor 7) and **1/1 on slave 2** (planned Motor 4). This supports
+using the standard A=B=1 planning conversion for the 12 mm-lead Motor 7:
+10,000 counts/revolution ÷ 12 mm/revolution = 833.333333 counts/mm, or
+0.0012 mm/count, subject to the drive's resolution and a measured movement
+check. It does not set the slide's zero or positive direction. Motor 4's
+existing 10,000 counts/mm scale follows its DR28 actuator to slave 2; do not
+apply Motor 7's scale to Motor 4.
+
+The first isolated Motor 7 test measured +0.0984 mm feedback for a +0.100 mm
+command. A +0.500 mm test command moved the carriage toward the conveyor;
+returning to 0.0 mm moved it toward the peeler. Thus the raw commissioning
+sign is positive toward the conveyor. The integrated machine convention is
+positive toward the peeler and must reverse that sign. A long transfer is
+unsafe while Motor 1 is down. The operator later set the integrated Motor 7
+clearance requirement to Motor 1 encoder 0..150 mm by default, with the upper
+limit adjustable in the GUI. See [`MOTOR7_COMMISSIONING.md`](MOTOR7_COMMISSIONING.md).
+
+At approximately 2026-12-07 06:05 UTC, read-only live SDO uploads returned
+Motor 1 (slave 0 local Axis 1) `0x6064=338812` counts and Motor 7 (slave 1
+local Axis 1) `0x6064=-159037` counts. With the current Motor 1 software home
+offset of 2,001 counts and 0.0012 mm/count, Motor 1 displays
+`(338812-2001)*0.0012 = 404.1732 mm`. Motor 7's raw motor coordinate is
+`-159037*0.0012 = -190.8444 mm`; after the integrated peeler-positive sign
+reversal it displays `+190.8444 mm` absolute drive coordinate. The Motor 7
+GUI now uses that peeler-positive absolute drive coordinate directly, with
+0 mm at the conveyor-side home as confirmed by the operator. These are
+time-specific readings, not persistent machine
+references. Motor 1's computed 404.1732 mm exceeds the slide's nominal
+400 mm stroke; check the provisional home and physical position before any
+long Motor 7 transfer.
+
+At A=B=1 **only if** the new drive reports the same 10,000 counts per motor
+revolution used for Motor 1, the 12 mm lead would imply
+`10,000 / 12 = 833.333... counts/mm` (`0.0012 mm/count`). This is a
+calculation for planning, not a Motor 7 scaling value: the live drive setting
+and a small measured round trip must confirm it. The existing Motor 1 PDO
+also has an offset, which must not be copied to Motor 7.
+
+Manufacturer sources: [exact actuator product page](https://catalog.orientalmotor.com/item/egories-shop-online-components-actuator-components/ezsm-az-linear-slides/ezsm4ld040azak),
+[EZS operating manual, equipped motor list](https://www.orientalmotor.com/products/pdfs/opmanuals/HL-17181-9E.pdf),
+and [EZS model designation and rated speed catalog](https://www.orientalmotor.com/products/pdfs/2018-2019/502%20AZ%20Family%20Catalog.pdf).
+
 
 Current software speed caps (2026-11-10): M1 450 mm/s, M2 416 rpm,
 M3/M4 40 mm/s, M5 150 rpm, M6 60 output rpm (about 133.83 mm/s calibrated

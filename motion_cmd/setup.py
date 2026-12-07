@@ -18,7 +18,7 @@ setup(
     zip_safe=True,
     maintainer="Yuzu Peeler Team",
     maintainer_email="maintainer@example.invalid",
-    description="Guarded ROS 2 control, EtherCAT mappings, and operator GUI for the six-motor Yuzu peeler.",
+    description="Guarded ROS 2 control, EtherCAT mappings, and operator GUI for the Yuzu peeler.",
     license="MIT",
     entry_points={
         "console_scripts": [
@@ -44,6 +44,8 @@ setup(
             f"azd3a_motor5_position_guard = {package_name}.azd3a_motor5_position_guard:main",
             f"azd3a_motor4_position_guard = {package_name}.azd3a_motor4_position_guard:main",
             f"azd3a_motor6_conveyor_guard = {package_name}.azd3a_motor6_conveyor_guard:main",
+            f"motor7_commissioning_guard = {package_name}.motor7_commissioning_guard:main",
+            f"motor7_position_guard = {package_name}.motor7_position_guard:main",
             f"yuzu_peeler_gui            = {package_name}.yuzu_peeler_gui:main",
         ],
     },

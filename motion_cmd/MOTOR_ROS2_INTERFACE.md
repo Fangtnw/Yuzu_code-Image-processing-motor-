@@ -5,7 +5,7 @@
 This is the public interface of `yuzu_peeler.launch.py`. An external GUI can
 publish to the **guarded** command topics and subscribe to feedback; it does
 not need to access the EtherCAT controller topics. Use the names and ROS 2
-message types below exactly. `motor1` through `motor6` are stable machine
+message types below exactly. `motor1` through `motor7` are stable machine
 identifiers; see the motor/function table in the root `README.md`.
 
 The GUI on the machine PC and an external GUI are independent publishers to
@@ -30,6 +30,10 @@ indexing uses a repeated request and a status topic.
 | 5 | `/yuzu/motor5/set_zero` | `std_msgs/msg/Empty` | Capture the current position as the runtime zero; confirm the mechanism is stopped first |
 | 6 | `/yuzu/motor6/index_request` | `std_msgs/msg/String` | JSON index operation described below |
 | 6 | `/yuzu/motor6/stop` | `std_msgs/msg/Empty` | Request a controlled stop; an interrupted index can be resumed |
+| 7 | `/yuzu/motor7/target_position_mm` | `std_msgs/msg/Float64` | Absolute encoder target 0..400 mm; 0 home near conveyor, positive toward peeler. Movement requires fresh Motor 1 feedback in the configured clearance range (default 0..150 mm). |
+| 7 | `/yuzu/motor7/set_max_travel_mm` | `std_msgs/msg/Float64` | Absolute upper position limit, >0..400 mm (default 400); applied limit appears on `/yuzu/motor7/max_travel_mm` |
+| 7 | `/yuzu/motor7/set_max_velocity_mm_s` | `std_msgs/msg/Float64` | Runtime speed cap 0.1..600 mm/s (default 450) while stopped; applied cap appears on `/yuzu/motor7/max_velocity_mm_s` |
+| 7 | `/yuzu/motor7/set_motor1_clearance_max_mm` | `std_msgs/msg/Float64` | Set the maximum Motor 1 encoder position for Motor 7 movement; 0..400 mm input, default 150 mm. Applied value appears on `/yuzu/motor7/motor1_clearance_max_mm`. |
 
 Motor 2 requires repeated commands while running: the guard's watchdog ramps
 to zero after 0.5 s without a new command. Publish at about 10 Hz. The
@@ -66,10 +70,12 @@ the acceleration/deceleration setting remains 225 mm/s².
 
 | Topic | ROS 2 type | Fields used by the operator GUI |
 |---|---|---|
-| `/joint_states` | `sensor_msgs/msg/JointState` | `motor1_motor2`: `position` is Motor 1 metres; `velocity` is Motor 2 rad/s. `motor4_joint`: `position` is Motor 4 metres; `velocity` is Motor 6 rad/s. |
-| `/dynamic_joint_states` | `control_msgs/msg/DynamicJointState` | `motor1_motor2` interfaces: `motor3_position` (metres), `motor1_status`, `motor2_status`, `motor3_status`; `motor4_joint` interfaces: `motor5_position` and `motor6_position` (radians), `motor4_status`, `motor5_status`, `motor6_status`. |
+| `/joint_states` | `sensor_msgs/msg/JointState` | `motor1_motor2`: `position` is Motor 1 metres; `velocity` is Motor 2 rad/s. `motor4_joint`: Motor 4 position in metres. `motor7_joint`: Motor 7 absolute drive coordinate in metres, positive toward peeler. |
+| `/dynamic_joint_states` | `control_msgs/msg/DynamicJointState` | `motor1_motor2`: `motor6_position`/`motor6_velocity` (radians/rad/s), `motor1_status`, `motor2_status`, `motor6_status`; `motor7_joint`: `motor3_position` (metres), `motor5_position` (radians), and Motor 3/5/7 status; `motor4_joint`: Motor 4 status. |
 | `/yuzu/motor5/zero_position_rad` | `std_msgs/msg/Float64` | Absolute encoder position captured by the Motor 5 guard at `set_zero`, published with transient-local durability for late subscribers. |
 | `/yuzu/motor6/index_status` | `std_msgs/msg/String` | JSON status, published every 0.1 s and after each request. |
+| `/yuzu/motor7/zero_position_m` | `std_msgs/msg/Float64` | Compatibility topic publishing `0.0` m; Motor 7 targets now use the absolute encoder coordinate directly. |
+| `/yuzu/motor7/max_travel_mm`, `/yuzu/motor7/max_velocity_mm_s` | `std_msgs/msg/Float64` | Applied Motor 7 test limit and speed cap, transient-local. |
 
 Match feedback by joint **name** and interface **name**, not by array index.
 Convert metres to millimetres and radians/s to rpm (`rpm = rad_s * 30 / pi`)
@@ -79,7 +85,7 @@ angle. Subscribe to the zero-position topic with transient-local durability
 to receive the current zero after joining late. No zero-position message
 means that the guard has not accepted a zero capture in this session.
 
-Check message age and all six drive statuswords before enabling motion. The
+Check message age and all seven drive statuswords before enabling motion. The
 CiA-402 Operation Enabled test is `(statusword & 0x006F) == 0x0027`. The
 included GUI treats feedback older than 2 s as stale; the conveyor index
 backend has a tighter feedback requirement. `index_status.fresh` and a recent
