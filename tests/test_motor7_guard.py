@@ -6,7 +6,7 @@ from types import ModuleType, SimpleNamespace
 import unittest
 
 
-SOURCE = Path(__file__).resolve().parents[1] / "motion_cmd/motor_controller/motor7_position_guard.py"
+SOURCE = Path(__file__).resolve().parents[1] / "motion_cmd/motor_controller/motor7_transfer_slide_guard.py"
 
 
 def load_guard():

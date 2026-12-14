@@ -48,7 +48,7 @@ def generate_launch_description() -> LaunchDescription:
 
     command_guard = Node(
         package="motor_controller",
-        executable="azd3a_motor1_position_guard",
+        executable="motor1_vertical_slide_guard",
         parameters=[
             {
                 # Provisional machine coordinates: raw 2001 at the top is

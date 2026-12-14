@@ -3,7 +3,7 @@
 <package format="3">
   <name>motor_controller</name>
   <version>0.1.0</version>
-  <description>Guarded ROS 2 control, EtherCAT mappings, and operator GUI for the six-motor Yuzu peeler.</description>
+  <description>Guarded ROS 2 control, EtherCAT mappings, and operator GUI for the seven-motor Yuzu peeler.</description>
   <maintainer email="maintainer@example.invalid">Yuzu Peeler Team</maintainer>
   <license>MIT</license>
 

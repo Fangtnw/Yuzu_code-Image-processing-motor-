@@ -105,7 +105,7 @@ reference only when stopped and the feedback is stable.
 
 - `motor_controller/conveyor_index.py`: encoder unwrapping, plausibility
   filter, overspeed/settle rules, and diagnostic fields.
-- `motor_controller/azd3a_motor6_conveyor_guard.py`: PDO feedback ingestion,
+- `motor_controller/motor6_conveyor_guard.py`: PDO feedback ingestion,
   status topic, CSP target output, and runtime parameters.
 - `config/azd3a_motor1_motor2_slave.yaml`: Motor 6 position and velocity PDO
   indices/scales (`0x7064`, `0x706c`).

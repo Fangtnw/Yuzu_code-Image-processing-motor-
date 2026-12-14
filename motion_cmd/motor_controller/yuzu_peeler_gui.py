@@ -24,7 +24,7 @@ from motor_controller.motor5_gui_steps import stepped_motor5_target
 from motor_controller.yuzu_contour_feed import ContourFeedProfile
 from motor_controller.yuzu_contour_feed_preview import build_rows
 from motor_controller.yuzu_motor1_reference import Motor1CameraReference
-from motor_controller.yuzu_step3_plan import MAX_SWEEP_SPEED_DEG_S, build_step3_actions
+from motor_controller.peeling_contour_plan import MAX_SWEEP_SPEED_DEG_S, build_step3_actions
 
 
 MOTOR1_TOPIC = "/yuzu/motor1/target_position_mm"
@@ -1176,7 +1176,7 @@ class YuzuOperatorGui:
                     raise ValueError(f"Motor 5 sweep speed must be 1..{MAX_SWEEP_SPEED_DEG_S:g} deg/s")
                 if orbit_mode == "top" and self._motor5_min_deg() > -90.0:
                     raise ValueError("Motor 5 CCW limit must be at or below −90° for top-start setup")
-                command = [sys.executable, "-u", "-m", "motor_controller.yuzu_step3_sequence",
+                command = [sys.executable, "-u", "-m", "motor_controller.peeling_contour_executor",
                            "--phase", "setup", "--orbit-mode", orbit_mode,
                            "--sweep-speed-deg-s", str(setup_speed), "--execute"]
             elif step == 6:
@@ -1218,7 +1218,7 @@ class YuzuOperatorGui:
                                                  delete=False) as handle:
                     json.dump(self.operation_snapshot["contour"], handle)
                     self.operation_contour_file = handle.name
-                command = [sys.executable, "-u", "-m", "motor_controller.yuzu_step3_sequence",
+                command = [sys.executable, "-u", "-m", "motor_controller.peeling_contour_executor",
                            "--phase", "peel", "--orbit-mode", orbit_mode,
                            "--contour-file", self.operation_contour_file,
                            "--motor3-center-mm", str(motor3_center),

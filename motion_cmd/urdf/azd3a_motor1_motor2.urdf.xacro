@@ -31,8 +31,8 @@
     <parent link="base_link"/>
     <child link="motor7_table"/>
     <axis xyz="1 0 0"/>
-    <!-- Current absolute ABZO coordinate is about +0.19 m after sign reversal.
-         The Motor 7 guard permits only ±0.5 mm from its startup position. -->
+    <!-- Motor 7 uses the absolute 0..400 mm encoder coordinate after sign reversal.
+         The application guard enforces the machine command range and Motor 1 clearance. -->
     <limit lower="-10.0" upper="10.0" velocity="0.600" effort="70.0"/>
   </joint>
 
@@ -79,8 +79,8 @@
 
     <joint name="motor7_joint">
       <command_interface name="position">
-        <!-- Absolute ABZO coordinate is not the machine zero. The guard
-             enforces the commissioned ±0.5 mm startup-relative envelope. -->
+        <!-- The application guard owns the physical 0..400 mm command range;
+             the broad interface limit permits startup feedback synchronization. -->
         <param name="min">-10.0</param>
         <param name="max">10.0</param>
       </command_interface>

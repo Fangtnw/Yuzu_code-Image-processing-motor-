@@ -81,7 +81,7 @@ or 2. Slave 1 remains the only CiA 402 motion device in that launch.
 The combined launch maps both real slaves: the existing composite Motor 1/2
 module on slave 0 and Motor 4 on slave 1. Motor 4's finite plugin startup latch
 was removed from `azd3a_motor1_motor2.urdf.xacro`. Startup safety instead lives
-in `azd3a_motor4_position_guard.py`, which continuously follows valid feedback
+in `motor4_peeling_slide_guard.py`, which continuously follows valid feedback
 before the first operator command and rejects commands until feedback exists.
 It also enforces absolute positions from 0 to 15 mm in 0.001 mm increments.
 

@@ -136,9 +136,9 @@ only; no contour feed or blade contact was commanded.
 
 ## Coordinated Step 3 command
 
-Run `ros2 run motor_controller yuzu_step3_sequence` to print and validate the
+Run `ros2 run motor_controller peeling_contour_executor` to print and validate the
 25-action plan without moving motors. Run
-`ros2 run motor_controller yuzu_step3_sequence --execute` only after checking
+`ros2 run motor_controller peeling_contour_executor --execute` only after checking
 blade clearance and the intended fruit. The command freezes one 72-ray
 contour, validates all 21 feed targets before motion, requires fresh enabled
 feedback for Motors 3/4/5, both slides at 0 mm, Motor 5 at its operator-set

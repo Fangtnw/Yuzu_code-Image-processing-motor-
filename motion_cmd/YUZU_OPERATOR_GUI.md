@@ -352,7 +352,7 @@ raise motor speed until the domain working counter is complete.
 If the Motor 4 guard accepts a target and the raw topic changes, but `0x607A`
 stays equal to `0x6064`, check for a finite CSP `position_startup_tolerance`
 on the Motor 4 module. The combined configuration intentionally delegates
-startup synchronization to `azd3a_motor4_position_guard.py`; reintroducing the
+startup synchronization to `motor4_peeling_slide_guard.py`; reintroducing the
 plugin latch can permanently override valid guarded commands during concurrent
 controller startup.
 

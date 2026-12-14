@@ -98,7 +98,7 @@ class Azd3aEthercatConfigFileTests(unittest.TestCase):
     def test_axis2_spin_has_commissioning_cap_ramp_and_watchdog(self):
         slave = MOTION_CMD / "config" / "azd3a_axis2_tiny_spin_slave.yaml"
         xacro = MOTION_CMD / "urdf" / "azd3a_axis2_tiny_spin.urdf.xacro"
-        guard = MOTION_CMD / "motor_controller" / "azd3a_axis2_velocity_guard.py"
+        guard = MOTION_CMD / "motor_controller" / "motor2_yuzu_rotation_guard.py"
         launch = MOTION_CMD / "launch" / "azd3a_axis2_tiny_spin.launch.py"
         slave_text = slave.read_text(encoding="utf-8").lower()
         xacro_text = xacro.read_text(encoding="utf-8")
@@ -334,9 +334,9 @@ class Azd3aEthercatConfigFileTests(unittest.TestCase):
         self.assertIn('"max_acceleration_m_s2": 0.225', launch_text)
         self.assertIn('"max_rpm": 416.0', launch_text)
         self.assertIn('"max_acceleration_rpm_s": 832.0', launch_text)
-        self.assertIn('executable="azd3a_motor4_position_guard"', launch_text)
-        self.assertIn('executable="azd3a_motor3_position_guard"', launch_text)
-        self.assertIn('executable="azd3a_motor6_conveyor_guard"', launch_text)
+        self.assertIn('executable="motor4_peeling_slide_guard"', launch_text)
+        self.assertIn('executable="motor3_feed_slide_guard"', launch_text)
+        self.assertIn('executable="motor6_conveyor_guard"', launch_text)
         self.assertIn('"max_rpm": 60.0', launch_text)
         self.assertIn('"max_acceleration_rpm_s": 120.0', launch_text)
         self.assertIn('executable="yuzu_peeler_gui"', launch_text)
@@ -353,7 +353,7 @@ class Azd3aEthercatConfigFileTests(unittest.TestCase):
 
     def test_motor3_combined_guard_is_absolute_feedback_synchronized_and_bounded(self):
         guard_text = (
-            MOTION_CMD / "motor_controller" / "azd3a_motor3_position_guard.py"
+            MOTION_CMD / "motor_controller" / "motor3_feed_slide_guard.py"
         ).read_text(encoding="utf-8")
         for expected in (
             'PUBLIC_TOPIC = "/motor3_position_controller/commands_mm"',
@@ -371,7 +371,7 @@ class Azd3aEthercatConfigFileTests(unittest.TestCase):
 
     def test_motor4_gui_guard_has_absolute_15mm_required_speed(self):
         guard_text = (
-            MOTION_CMD / "motor_controller" / "azd3a_motor4_position_guard.py"
+            MOTION_CMD / "motor_controller" / "motor4_peeling_slide_guard.py"
         ).read_text(encoding="utf-8")
         for expected in (
             'PUBLIC_TOPIC = "/motor4_position_controller/commands_mm"',
@@ -396,7 +396,7 @@ class Azd3aEthercatConfigFileTests(unittest.TestCase):
             MOTION_CMD / "urdf" / "azd3a_motor6_conveyor.urdf.xacro"
         ).read_text(encoding="utf-8")
         guard_text = (
-            MOTION_CMD / "motor_controller" / "azd3a_motor6_conveyor_guard.py"
+            MOTION_CMD / "motor_controller" / "motor6_conveyor_guard.py"
         ).read_text(encoding="utf-8")
         launch_text = (
             MOTION_CMD / "launch" / "azd3a_motor6_conveyor.launch.py"
@@ -420,7 +420,7 @@ class Azd3aEthercatConfigFileTests(unittest.TestCase):
             "len(message.data) not in (1, 3)",
         ):
             self.assertIn(expected, guard_text)
-        self.assertIn('executable="azd3a_motor6_conveyor_guard"', launch_text)
+        self.assertIn('executable="motor6_conveyor_guard"', launch_text)
 
     def test_combined_slave1_maps_motor4_motor5_and_motor6(self):
         slave_text = (
@@ -441,7 +441,7 @@ class Azd3aEthercatConfigFileTests(unittest.TestCase):
 
     def test_motor5_combined_guard_requires_runtime_zero_and_signed_angle(self):
         guard_text = (
-            MOTION_CMD / "motor_controller" / "azd3a_motor5_position_guard.py"
+            MOTION_CMD / "motor_controller" / "motor5_peeler_orbit_guard.py"
         ).read_text(encoding="utf-8")
         for expected in (
             'COMMAND_TOPIC = "/motor5_position_controller/commands_deg"',
@@ -461,7 +461,7 @@ class Azd3aEthercatConfigFileTests(unittest.TestCase):
             self.assertIn(expected, guard_text)
 
     def test_axis1_guard_encodes_hardware_caps_and_conservative_defaults(self):
-        guard = MOTION_CMD / "motor_controller" / "azd3a_axis1_command_guard.py"
+        guard = MOTION_CMD / "motor_controller" / "motor1_vertical_slide_guard.py"
         launch = MOTION_CMD / "launch" / "azd3a_axis1_tiny_move.launch.py"
         xacro = MOTION_CMD / "urdf" / "azd3a_axis1_tiny_move.urdf.xacro"
         guard_text = guard.read_text(encoding="utf-8")

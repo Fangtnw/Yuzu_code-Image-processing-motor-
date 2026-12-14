@@ -34,7 +34,7 @@ def generate_launch_description() -> LaunchDescription:
             control_node,
             Node(package="controller_manager", executable="spawner", arguments=["joint_state_broadcaster", "-c", "/controller_manager"], output="screen"),
             Node(package="controller_manager", executable="spawner", arguments=["motor6_raw_position_controller", "-c", "/controller_manager"], output="screen"),
-            Node(package="motor_controller", executable="azd3a_motor6_conveyor_guard",
+            Node(package="motor_controller", executable="motor6_conveyor_guard",
                  parameters=[{"feedback_joint": "motor6_joint", "position_interface": "position", "velocity_interface": "velocity"}],
                  output="screen"),
             Node(package="robot_state_publisher", executable="robot_state_publisher", parameters=[robot_description], output="screen"),

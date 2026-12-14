@@ -95,7 +95,7 @@ def generate_launch_description() -> LaunchDescription:
         ),
         Node(
             package="motor_controller",
-            executable="azd3a_motor1_position_guard",
+            executable="motor1_vertical_slide_guard",
             condition=backend_enabled,
             parameters=[{
                 "feedback_joint_name": "motor1_motor2",
@@ -108,7 +108,7 @@ def generate_launch_description() -> LaunchDescription:
         ),
         Node(
             package="motor_controller",
-            executable="azd3a_motor2_velocity_guard",
+            executable="motor2_yuzu_rotation_guard",
             condition=backend_enabled,
             parameters=[{
                 "max_rpm": 416.0,
@@ -119,25 +119,25 @@ def generate_launch_description() -> LaunchDescription:
         ),
         Node(
             package="motor_controller",
-            executable="azd3a_motor4_position_guard",
+            executable="motor4_peeling_slide_guard",
             condition=backend_enabled,
             output="screen",
         ),
         Node(
             package="motor_controller",
-            executable="motor7_position_guard",
+            executable="motor7_transfer_slide_guard",
             condition=backend_enabled,
             output="screen",
         ),
         Node(
             package="motor_controller",
-            executable="azd3a_motor3_position_guard",
+            executable="motor3_feed_slide_guard",
             condition=backend_enabled,
             output="screen",
         ),
         Node(
             package="motor_controller",
-            executable="azd3a_motor6_conveyor_guard",
+            executable="motor6_conveyor_guard",
             condition=backend_enabled,
             parameters=[{
                 "max_rpm": 60.0,
@@ -150,7 +150,7 @@ def generate_launch_description() -> LaunchDescription:
         ),
         Node(
             package="motor_controller",
-            executable="azd3a_motor5_position_guard",
+            executable="motor5_peeler_orbit_guard",
             condition=backend_enabled,
             output="screen",
         ),

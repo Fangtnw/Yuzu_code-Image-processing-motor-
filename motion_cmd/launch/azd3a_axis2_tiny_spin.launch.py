@@ -48,7 +48,7 @@ def generate_launch_description() -> LaunchDescription:
     )
     command_guard = Node(
         package="motor_controller",
-        executable="azd3a_motor2_velocity_guard",
+        executable="motor2_yuzu_rotation_guard",
         parameters=[
             {
                 "max_rpm": ParameterValue(max_rpm, value_type=float),

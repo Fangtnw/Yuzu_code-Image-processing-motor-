@@ -7,7 +7,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "motion_cmd"))
 from motor_controller.yuzu_contour_feed import ContourFeedProfile  # noqa: E402
 from motor_controller.yuzu_contour_feed_preview import build_rows  # noqa: E402
-from motor_controller.yuzu_step3_plan import build_step3_actions, fade_speed_region, orbit_speed_region, interpolated_feed  # noqa: E402
+from motor_controller.peeling_contour_plan import build_step3_actions, fade_speed_region, orbit_speed_region, interpolated_feed  # noqa: E402
 
 
 def profile_data(radius=17.0):

@@ -1,0 +1,42 @@
+# Slave 1 local axes 1/2/3: Motor 7 transfer, Motor 3 feed, Motor 5 orbit.
+vendor_id: 0x000002BE
+product_id: 0x000013AF
+assign_activate: 0x0300
+auto_fault_reset: false
+
+rpdo:
+  - index: 0x1600
+    channels:
+      - {index: 0x6040, sub_index: 0, type: uint16, default: 0}
+      # Negative scale makes positive machine travel point toward the peeler.
+      - {index: 0x607a, sub_index: 0, type: int32, command_interface: position, factor: -833333.3333333334, default: .nan}
+      - {index: 0x6060, sub_index: 0, type: int8, default: 8}
+  - index: 0x1610
+    channels:
+      - {index: 0x6840, sub_index: 0, type: uint16, default: 0}
+      - {index: 0x687a, sub_index: 0, type: int32, command_interface: motor3_position, factor: 10000000.0, default: .nan}
+      - {index: 0x6860, sub_index: 0, type: int8, default: 8}
+  - index: 0x1620
+    channels:
+      - {index: 0x7040, sub_index: 0, type: uint16, default: 0}
+      - {index: 0x707a, sub_index: 0, type: int32, command_interface: motor5_position, factor: 31830.98861837907, default: .nan}
+      - {index: 0x7060, sub_index: 0, type: int8, default: 8}
+
+tpdo:
+  - index: 0x1a00
+    channels:
+      - {index: 0x6041, sub_index: 0, type: uint16, state_interface: motor7_status}
+      - {index: 0x6064, sub_index: 0, type: int32, state_interface: position, factor: -0.0000012}
+      - {index: 0x6061, sub_index: 0, type: int8}
+  - index: 0x1a11
+    channels:
+      - {index: 0x6841, sub_index: 0, type: uint16, state_interface: motor3_status}
+      - {index: 0x6864, sub_index: 0, type: int32, state_interface: motor3_position, factor: 0.0000001}
+      - {index: 0x686c, sub_index: 0, type: int32}
+      - {index: 0x6861, sub_index: 0, type: int8}
+  - index: 0x1a21
+    channels:
+      - {index: 0x7041, sub_index: 0, type: uint16, state_interface: motor5_status}
+      - {index: 0x7064, sub_index: 0, type: int32, state_interface: motor5_position, factor: 0.00003141592653589793}
+      - {index: 0x706c, sub_index: 0, type: int32, factor: 0.00003141592653589793}
+      - {index: 0x7061, sub_index: 0, type: int8}

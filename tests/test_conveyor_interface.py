@@ -75,7 +75,7 @@ class PreviewTree:
 class ConveyorInterfaceTests(unittest.TestCase):
     def setUp(self):
         self.now = 0.5
-        self.module = load_without_ros("azd3a_motor6_conveyor_guard.py")
+        self.module = load_without_ros("motor6_conveyor_guard.py")
         self.module.time = NS(monotonic=lambda: self.now)
         self.guard = self.module.Motor6ConveyorGuard.__new__(self.module.Motor6ConveyorGuard)
         g = self.guard
@@ -228,7 +228,7 @@ class ExternalCommandTests(unittest.TestCase):
         self.assertFalse(hasattr(node.motor6_publisher.messages[-1], "data"))
 
     def test_motor1_millimetres_use_existing_guard(self):
-        module = load_without_ros("azd3a_axis1_command_guard.py")
+        module = load_without_ros("motor1_vertical_slide_guard.py")
         guard = module.Axis1CommandGuard.__new__(module.Axis1CommandGuard)
         guard.min_position = 0.0
         guard.max_position = 0.4
@@ -242,7 +242,7 @@ class ExternalCommandTests(unittest.TestCase):
         self.assertAlmostEqual(guard.target_position, 0.12)
 
     def test_motor1_runtime_max_limit_controls_guarded_targets(self):
-        module = load_without_ros("azd3a_axis1_command_guard.py")
+        module = load_without_ros("motor1_vertical_slide_guard.py")
         guard = module.Axis1CommandGuard.__new__(module.Axis1CommandGuard)
         guard.min_position = 0.0
         guard.max_position = 0.25
@@ -268,7 +268,7 @@ class ExternalCommandTests(unittest.TestCase):
         self.assertTrue(errors)
 
     def test_motor1_runtime_speed_requires_stopped_guard_and_reports_applied_value(self):
-        module = load_without_ros("azd3a_axis1_command_guard.py")
+        module = load_without_ros("motor1_vertical_slide_guard.py")
         guard = module.Axis1CommandGuard.__new__(module.Axis1CommandGuard)
         guard.command_position = guard.target_position = 0.1
         guard.command_velocity = 0.0
@@ -288,7 +288,7 @@ class ExternalCommandTests(unittest.TestCase):
         self.assertEqual(len(errors), 2)
 
     def test_motor5_runtime_min_limit_controls_targets_and_post_zero_jog(self):
-        module = load_without_ros("azd3a_motor5_position_guard.py")
+        module = load_without_ros("motor5_peeler_orbit_guard.py")
         guard = module.Motor5PositionGuard.__new__(module.Motor5PositionGuard)
         guard.min_angle_deg = -45.0
         guard.origin = 1.0
@@ -313,7 +313,7 @@ class ExternalCommandTests(unittest.TestCase):
         self.assertTrue(errors)
 
     def test_motor5_pre_zero_jog_starts_from_measured_position(self):
-        module = load_without_ros("azd3a_motor5_position_guard.py")
+        module = load_without_ros("motor5_peeler_orbit_guard.py")
         guard = module.Motor5PositionGuard.__new__(module.Motor5PositionGuard)
         guard.origin = None
         guard.command_position = 1.2
@@ -324,7 +324,7 @@ class ExternalCommandTests(unittest.TestCase):
         self.assertAlmostEqual(guard.target_position, 1.0 + module.math.radians(10.0))
 
     def test_motor2_scalar_uses_existing_watchdog_guard(self):
-        module = load_without_ros("azd3a_axis2_velocity_guard.py")
+        module = load_without_ros("motor2_yuzu_rotation_guard.py")
         guard = module.Axis2VelocityGuard.__new__(module.Axis2VelocityGuard)
         guard.max_rpm = 416.0
         guard.max_acceleration_rpm_s = 832.0
@@ -344,8 +344,8 @@ class ExternalCommandTests(unittest.TestCase):
         self.assertEqual(guard.target_rpm, 416.0)
 
     def test_motor3_and_4_guards_accept_30_mm_and_reject_more(self):
-        for filename, class_name in (("azd3a_motor3_position_guard.py", "Motor3PositionGuard"),
-                                     ("azd3a_motor4_position_guard.py", "Motor4PositionGuard")):
+        for filename, class_name in (("motor3_feed_slide_guard.py", "Motor3PositionGuard"),
+                                     ("motor4_peeling_slide_guard.py", "Motor4PositionGuard")):
             module = load_without_ros(filename)
             guard = getattr(module, class_name).__new__(getattr(module, class_name))
             errors = []
@@ -363,8 +363,8 @@ class ExternalCommandTests(unittest.TestCase):
 
     def test_motor3_and_4_speed_caps_accept_range_and_reject_overspeed(self):
         for filename, class_name, attribute in (
-                ("azd3a_motor3_position_guard.py", "Motor3PositionGuard", "max_velocity"),
-                ("azd3a_motor4_position_guard.py", "Motor4PositionGuard", "configured_max_velocity")):
+                ("motor3_feed_slide_guard.py", "Motor3PositionGuard", "max_velocity"),
+                ("motor4_peeling_slide_guard.py", "Motor4PositionGuard", "configured_max_velocity")):
             module = load_without_ros(filename)
             guard = getattr(module, class_name).__new__(getattr(module, class_name))
             errors = []
@@ -378,7 +378,7 @@ class ExternalCommandTests(unittest.TestCase):
             self.assertAlmostEqual(getattr(guard, attribute), 0.0001)
 
     def test_motor5_zero_is_published_for_remote_gui(self):
-        module = load_without_ros("azd3a_motor5_position_guard.py")
+        module = load_without_ros("motor5_peeler_orbit_guard.py")
         guard = module.Motor5PositionGuard.__new__(module.Motor5PositionGuard)
         guard.measured_position = 1.25
         guard.command_velocity = 0.0
