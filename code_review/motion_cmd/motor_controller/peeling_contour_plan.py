@@ -6,7 +6,7 @@ import math
 from .yuzu_contour_feed import SLIDE_INCREMENT_MM, SLIDE_MAX_MM, SLIDE_MIN_MM
 from .yuzu_contour_feed_preview import build_rows
 
-MAX_SWEEP_SPEED_DEG_S = 150.0
+MAX_SWEEP_SPEED_DEG_S = 180.0
 
 
 def fade_speed_boundaries(fade_deg, normal_speed_deg_s, fade_speed_deg_s):

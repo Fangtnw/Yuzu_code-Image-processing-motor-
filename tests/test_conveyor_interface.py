@@ -411,9 +411,11 @@ class ConveyorGuiTests(unittest.TestCase):
                       motor3_speed_publisher=Publisher(), motor4_speed_publisher=Publisher(),
                       publish_slide_speed=lambda motor, speed: None,
                       axis1_position_m=0.0,
+                      motor7_position_m=0.0, motor7_max_travel_mm=None,
+                      motor7_clearance_max_mm=None,
                       axis2_velocity_rad_s=0.0,
                       feedback_is_fresh_for=lambda motor: True,
-                      drive_status={f"motor{motor}": 0x0027 for motor in range(1, 7)},
+                      drive_status={f"motor{motor}": 0x0027 for motor in range(1, 8)},
                       get_clock=lambda: NS(now=lambda: NS(nanoseconds=2_500_000_000)))
         gui.motor6_pending = gui.motor6_lease = gui.operation_conveyor_request = None
         gui.motor6_lease_request = None
@@ -446,6 +448,10 @@ class ConveyorGuiTests(unittest.TestCase):
             "Camera frame Motor 1 encoder (mm)": Value("204.0"),
             "Motor 1 home (mm)": Value("0.0"),
             "Motor 1 lift distance (mm)": Value("155.0"),
+            "Motor 7 peeling area encoder (mm)": Value(""),
+            "Motor 7 partial retreat encoder (mm)": Value(""),
+            "Motor 1 drop standby encoder (mm)": Value(""),
+            "Motor 7 drop area encoder (mm)": Value(""),
             "Motor 1 extra allowance (mm)": Value("0.0"),
             "Motor 1 placement correction (mm, +down)": Value("0.0"),
             "Motor 3 center distance (mm)": Value("35.0"),
@@ -468,11 +474,51 @@ class ConveyorGuiTests(unittest.TestCase):
         gui.operation_step_index = 0
         gui._update_operation_step_text = lambda: None
 
-    def test_full_sequence_waits_for_motor7_transfer_commissioning(self):
-        self.assertFalse(self.module.MOTOR7_TRANSFER_READY)
+    def test_full_sequence_requires_measured_transfer_targets(self):
+        self.assertTrue(self.module.MOTOR7_TRANSFER_READY)
+        self.gui.node.motor7_position_m = 0.0
+        self.gui.node.motor3_position_m = 0.0
+        self.gui.node.motor4_position_m = 0.0
+        self.gui.node.motor5_position_rad = 0.0
+        self.gui.node.motor5_zero_position_rad = 0.0
         self.gui.operation_run_full()
         self.assertFalse(self.gui.operation_auto_running)
-        self.assertIn("Motor 7 transfer endpoints", self.errors[-1])
+        self.assertIn("Motor 7 peeling area", self.errors[-1])
+
+    def test_transfer_and_drop_steps_use_entered_encoder_targets(self):
+        gui = self.gui
+        gui.operation_snapshot = None
+        gui.operation_entries["Motor 7 peeling area encoder (mm)"].set("300")
+        gui.operation_entries["Motor 7 partial retreat encoder (mm)"].set("220")
+        gui.operation_entries["Motor 1 drop standby encoder (mm)"].set("100")
+        gui.operation_entries["Motor 7 drop area encoder (mm)"].set("0")
+        commands = []
+        gui._operation_start_process = lambda command, step, advance: commands.append((command, step))
+        for step, motor, target in ((4, "7", "300.0"), (8, "7", "220.0"),
+                                    (9, "1", "100.0"), (10, "7", "0.0")):
+            gui._operation_run_step(step, False)
+            command, actual_step = commands[-1]
+            self.assertEqual(actual_step, step)
+            self.assertEqual(command[command.index("--motor") + 1], motor)
+            self.assertEqual(command[command.index("--target-mm") + 1], target)
+        gui.node.axis1_position_m = 0.2
+        gui._operation_run_step(10, False)
+        self.assertEqual(len(commands), 4)
+        self.assertIn("Motor 1 must be within", self.errors[-1])
+
+    def test_fixed_pickup_runs_without_camera_snapshot_and_lift_uses_saved_target(self):
+        gui = self.gui
+        gui.operation_snapshot = None
+        gui.operation_entries["Motor 1 pickup mode"] = Value("Fixed encoder target")
+        gui.operation_entries["Motor 1 pickup encoder (mm)"] = Value("220")
+        commands = []
+        gui._operation_start_process = lambda command, step, advance: commands.append(command)
+        gui._operation_run_step(2, False)
+        self.assertAlmostEqual(float(commands[-1][commands[-1].index("--insertion-target-mm") + 1]), 220, delta=0.0006)
+        gui.operation_entries["Motor 1 pickup encoder (mm)"].set("230")
+        gui.node.axis1_position_m = 0.220
+        gui._operation_run_step(3, False)
+        self.assertAlmostEqual(float(commands[-1][commands[-1].index("--insertion-target-mm") + 1]), 220, delta=0.0006)
 
     def test_motor3_and_4_gui_accept_30_mm_and_reject_more(self):
         for align in (self.module.aligned_motor3_position_mm,
@@ -626,7 +672,7 @@ class ConveyorGuiTests(unittest.TestCase):
         gui.operation_snapshot_text = Value()
         gui.operation_snapshot = None
         gui.operation_contour_file = None
-        gui.operation_steps = ("conveyor", "capture", "pierce", "lift", "spin", "setup", "peel", "home")
+        gui.operation_steps = ("conveyor", "capture", "pierce", "lift", "transfer", "spin", "setup", "peel", "retreat", "drop standby", "drop area", "home")
         gui.operation_entries.update({
             "Camera frame Motor 1 encoder (mm)": Value("204"),
             "Motor 1 home (mm)": Value("0"),
@@ -662,7 +708,14 @@ class ConveyorGuiTests(unittest.TestCase):
         lift_command = commands[-1][0]
         self.assertEqual(lift_command[lift_command.index("--placement-offset-mm") + 1], "2.0")
         self.assertEqual(lift_command[lift_command.index("--lift-mm") + 1], "155.0")
-        gui._operation_run_step(5, False)
+        gui.operation_entries["Motor 1 lift mode"] = Value("Lift to encoder position")
+        gui.operation_entries["Motor 1 lift to encoder (mm)"] = Value("155")
+        gui._operation_run_step(3, False)
+        absolute_lift_command = commands[-1][0]
+        self.assertEqual(absolute_lift_command[absolute_lift_command.index("--lift-target-mm") + 1], "155.0")
+        self.assertNotIn("--lift-mm", absolute_lift_command)
+        commands.pop()
+        gui._operation_run_step(6, False)
         self.assertIn("setup", commands[-1][0])
         self.assertNotIn("--contour-file", commands[-1][0])
         gui.operation_entries["Motor 3 contour correction (mm, +in)"].set("3")
@@ -671,11 +724,11 @@ class ConveyorGuiTests(unittest.TestCase):
         gui.operation_entries["Motor 4 center distance (mm)"].set("34")
         gui.operation_entries["Motor 3 peel speed (mm/s)"].set("12.5")
         gui.operation_entries["Motor 4 peel speed (mm/s)"].set("8")
-        gui.operation_entries["Motor 5 sweep speed (deg/s)"].set("150")
+        gui.operation_entries["Motor 5 sweep speed (deg/s)"].set("180")
         gui.operation_entries["Motor 5 fade speed (deg/s)"].set("8")
         gui.operation_entries["Initial grip hold before sweep (s)"].set("1.25")
         gui.operation_entries["Motor 3/4 peel lag limit (mm)"].set("4.0")
-        gui.operation_selected_step.set(gui.operation_steps[6])
+        gui.operation_selected_step.set(gui.operation_steps[7])
         gui.operation_run_selected()
         self.assertIn("peel", commands[-1][0])
         self.assertIn("--contour-file", commands[-1][0])
@@ -693,24 +746,24 @@ class ConveyorGuiTests(unittest.TestCase):
         self.assertEqual(peel_command[peel_command.index("--motor4-center-mm") + 1], "34.0")
         self.assertEqual(peel_command[peel_command.index("--motor3-speed-mm-s") + 1], "12.5")
         self.assertEqual(peel_command[peel_command.index("--motor4-speed-mm-s") + 1], "8.0")
-        self.assertEqual(peel_command[peel_command.index("--sweep-speed-deg-s") + 1], "150.0")
+        self.assertEqual(peel_command[peel_command.index("--sweep-speed-deg-s") + 1], "180.0")
         self.assertEqual(peel_command[peel_command.index("--fade-sweep-speed-deg-s") + 1], "8.0")
-        self.assertEqual(commands[-1][1:], (6, False))
+        self.assertEqual(commands[-1][1:], (7, False))
         import os
         os.unlink(gui.operation_contour_file)
         gui.operation_contour_file = None
-        gui.operation_entries["Motor 5 sweep speed (deg/s)"].set("150.1")
-        gui._operation_run_step(6, False)
+        gui.operation_entries["Motor 5 sweep speed (deg/s)"].set("180.1")
+        gui._operation_run_step(7, False)
         self.assertEqual(len(commands), 4)
-        self.assertIn("1..150 deg/s", self.errors[-1])
+        self.assertIn("1..180 deg/s", self.errors[-1])
         gui.operation_entries["Motor 5 sweep speed (deg/s)"].set("10")
         gui.node.motor5_min_limit_deg = -45.0
-        gui._operation_run_step(6, False)
+        gui._operation_run_step(7, False)
         self.assertEqual(len(commands), 4)
         self.assertIn("at or below −100°", self.errors[-1])
         gui.node.motor5_min_limit_deg = -180.0
         gui.operation_entries["Initial grip hold before sweep (s)"].set("31")
-        gui._operation_run_step(6, False)
+        gui._operation_run_step(7, False)
         self.assertEqual(len(commands), 4)
         self.assertIn("0..30 seconds", self.errors[-1])
 
@@ -754,16 +807,16 @@ class ConveyorGuiTests(unittest.TestCase):
         gui = self.gui
         gui.operation_data_source = Value("Camera snapshot")
         gui.operation_snapshot = None
-        gui.operation_steps = ("conveyor", "capture", "pierce", "lift", "spin", "setup", "peel", "home")
+        gui.operation_steps = ("conveyor", "capture", "pierce", "lift", "transfer", "spin", "setup", "peel", "retreat", "drop standby", "drop area", "home")
         commands = []
         gui._operation_start_process = lambda command, step, advance: commands.append((command, step, advance))
-        gui._operation_run_step(5, False)
-        self.assertEqual(commands[0][1:], (5, False))
+        gui._operation_run_step(6, False)
+        self.assertEqual(commands[0][1:], (6, False))
         self.assertIn("--phase", commands[0][0])
         self.assertIn("--orbit-mode", commands[0][0])
         self.assertEqual(commands[0][0][commands[0][0].index("--orbit-mode") + 1], "side")
         gui.operation_entries["Peel orbit mode"].set("Top start (−90°)")
-        gui._operation_run_step(5, False)
+        gui._operation_run_step(6, False)
         self.assertEqual(commands[-1][0][commands[-1][0].index("--orbit-mode") + 1], "top")
         self.assertIsNone(gui.operation_snapshot)
 
@@ -775,7 +828,7 @@ class ConveyorGuiTests(unittest.TestCase):
         gui.operation_contour_plan_tree = PreviewTree()
         gui.operation_snapshot = None
         gui.operation_contour_file = None
-        gui.operation_steps = ("conveyor", "capture", "pierce", "lift", "spin", "setup", "peel", "home")
+        gui.operation_steps = ("conveyor", "capture", "pierce", "lift", "transfer", "spin", "setup", "peel", "retreat", "drop standby", "drop area", "home")
         gui.operation_entries["Fixed demo Y offset (mm)"] = Value("-30")
         gui.operation_entries["Fixed demo inset radius (mm)"] = Value("17")
         gui.operation_entries["Peel orbit mode"].set("Top start (−90°)")
@@ -783,7 +836,7 @@ class ConveyorGuiTests(unittest.TestCase):
         gui.node.motor5_min_limit_deg = -90.0
         commands = []
         gui._operation_start_process = lambda command, step, advance: commands.append(command)
-        gui._operation_run_step(6, False)
+        gui._operation_run_step(7, False)
         self.assertEqual(commands[-1][commands[-1].index("--orbit-mode") + 1], "top")
         import os
         os.unlink(gui.operation_contour_file)
@@ -820,7 +873,7 @@ class ConveyorGuiTests(unittest.TestCase):
 
     def test_manual_capture_then_next_placement_uses_saved_camera_and_current_allowance(self):
         gui = self.gui
-        gui.operation_steps = ("conveyor", "capture", "pierce", "lift", "spin", "setup", "peel", "home")
+        gui.operation_steps = ("conveyor", "capture", "pierce", "lift", "transfer", "spin", "setup", "peel", "retreat", "drop standby", "drop area", "home")
         gui.operation_selected_step = Value(gui.operation_steps[0])
         gui.operation_data_source = Value("Fixed demo values")
         gui.operation_snapshot_text = Value()
@@ -846,7 +899,7 @@ class ConveyorGuiTests(unittest.TestCase):
 
     def test_selected_step_success_sets_next_sequence_step(self):
         gui = self.gui
-        gui.operation_steps = ("conveyor", "capture", "pierce", "lift", "spin", "setup", "peel", "home")
+        gui.operation_steps = ("conveyor", "capture", "pierce", "lift", "transfer", "spin", "setup", "peel", "retreat", "drop standby", "drop area", "home")
         gui.operation_process = NS(poll=lambda: 0,
                                    communicate=lambda: ("Motor 1 reached 232.9020 mm", ""),
                                    returncode=0)
@@ -859,7 +912,7 @@ class ConveyorGuiTests(unittest.TestCase):
 
     def test_operation_error_dialog_shows_stop_reason_instead_of_plan_rows(self):
         gui = self.gui
-        gui.operation_steps = ("conveyor", "capture", "pierce", "lift", "spin", "setup", "peel", "home")
+        gui.operation_steps = ("conveyor", "capture", "pierce", "lift", "transfer", "spin", "setup", "peel", "retreat", "drop standby", "drop area", "home")
         gui.operation_process = NS(
             poll=lambda: 1,
             communicate=lambda: ("peel_sweep M5=-85.0 M3=18.0\n" * 50 +
@@ -874,19 +927,19 @@ class ConveyorGuiTests(unittest.TestCase):
 
     def test_motor2_sequence_waits_for_speed_and_stops_after_peel(self):
         gui = self.gui
-        gui.operation_steps = ("conveyor", "capture", "pierce", "lift", "spin", "setup", "peel", "home")
+        gui.operation_steps = ("conveyor", "capture", "pierce", "lift", "transfer", "spin", "setup", "peel", "retreat", "drop standby", "drop area", "home")
         gui.operation_snapshot = {"contour": ()}
         gui.operation_entries["Motor 2 speed (rpm)"] = Value("200")
         gui.operation_auto_running = True
-        gui.operation_step_index = 4
-        gui._operation_run_step(4, True)
+        gui.operation_step_index = 5
+        gui._operation_run_step(5, True)
         self.assertEqual(self.sent[-1], (200.0, 832.0, 832.0))
         gui.axis2_running = False
         gui.operation_motor2_started = False
         gui.operation_entries["Motor 2 direction"].set("CW")
-        gui._operation_run_step(4, True)
+        gui._operation_run_step(5, True)
         self.assertEqual(self.sent[-1], (-200.0, 832.0, 832.0))
-        self.assertEqual(gui.operation_step_index, 5)
+        self.assertEqual(gui.operation_step_index, 6)
         self.assertTrue(gui.axis2_running)
         commands = []
         def start_fake_step(step, advance):
@@ -902,18 +955,18 @@ class ConveyorGuiTests(unittest.TestCase):
         self.assertEqual(commands, [])
         gui.node.axis2_velocity_rad_s = -200 * 2 * self.module.math.pi / 60
         gui._advance_full_sequence()
-        self.assertEqual(commands, [(5, True)])
+        self.assertEqual(commands, [(6, True)])
         gui._poll_operation_process()
         self.assertTrue(gui.axis2_running)
-        self.assertEqual(gui.operation_step_index, 6)
+        self.assertEqual(gui.operation_step_index, 7)
         gui.operation_process = NS(poll=lambda: 0, communicate=lambda: ("peel complete", ""),
                                    returncode=0)
-        gui.operation_process_step = (6, True)
+        gui.operation_process_step = (7, True)
         gui._poll_operation_process()
         self.assertFalse(gui.axis2_running)
         self.assertFalse(gui.operation_motor2_started)
         self.assertEqual(self.stops[-5:], [0.0] * 5)
-        self.assertEqual(gui.operation_step_index, 7)
+        self.assertEqual(gui.operation_step_index, 8)
 
     def test_pierce_from_nonhome_reports_measured_start_and_sends_no_command(self):
         gui = self.gui
@@ -930,7 +983,7 @@ class ConveyorGuiTests(unittest.TestCase):
 
     def test_full_sequence_waits_for_conveyor_stop_then_new_camera_snapshot(self):
         gui = self.gui
-        gui.operation_steps = ("conveyor", "capture", "pierce", "lift", "spin", "setup", "peel", "home")
+        gui.operation_steps = ("conveyor", "capture", "pierce", "lift", "transfer", "spin", "setup", "peel", "retreat", "drop standby", "drop area", "home")
         gui.operation_snapshot = None
         gui.operation_snapshot_text = Value()
         gui.operation_data_source = Value("Camera snapshot")
@@ -975,12 +1028,12 @@ class ConveyorGuiTests(unittest.TestCase):
             gui.operation_process = NS(poll=lambda: 0, communicate=lambda: ("reached", ""), returncode=0)
             gui.operation_process_step = (step, advance)
         gui._operation_run_step = start_fake_step
-        for step in (2, 3, 4, 5, 6, 7):
+        for step in range(2, 12):
             gui._advance_full_sequence()
             self.assertEqual(commands[-1], (step, True))
             gui._poll_operation_process()
         gui._advance_full_sequence()
-        self.assertEqual(gui.operation_step_index, 8)
+        self.assertEqual(gui.operation_step_index, 12)
         self.assertFalse(gui.operation_auto_running)
 
     def test_full_sequence_button_starts_with_only_conveyor_index(self):
@@ -988,7 +1041,7 @@ class ConveyorGuiTests(unittest.TestCase):
         # entry remains disabled until Motor 7 transfer is implemented.
         self.module.MOTOR7_TRANSFER_READY = True
         gui = self.gui
-        gui.operation_steps = ("conveyor", "capture", "pierce", "lift", "spin", "setup", "peel", "home")
+        gui.operation_steps = ("conveyor", "capture", "pierce", "lift", "transfer", "spin", "setup", "peel", "retreat", "drop standby", "drop area", "home")
         gui.operation_snapshot = {"old": True}
         gui.operation_snapshot_text = Value()
         gui.operation_entries.update({
@@ -996,6 +1049,10 @@ class ConveyorGuiTests(unittest.TestCase):
             "Motor 1 home (mm)": Value("0"),
             "Motor 1 lift distance (mm)": Value("155"),
             "Motor 1 extra allowance (mm)": Value("0"),
+            "Motor 7 peeling area encoder (mm)": Value("300"),
+            "Motor 7 partial retreat encoder (mm)": Value("200"),
+            "Motor 1 drop standby encoder (mm)": Value("100"),
+            "Motor 7 drop area encoder (mm)": Value("0"),
         })
         gui.operation_entries["Step 1 · Conveyor speed (mm/s)"].set("80")
         gui.node.motor3_position_m = 0.0

@@ -2,6 +2,33 @@
 
 # Yuzu Peeler Operator GUI
 
+## Current operation order
+
+1. Index Motor 6 conveyor and capture the camera Y offset and contour.
+2. Motor 1 pierces using the selected pickup mode, then lifts using the
+   selected lift mode.
+3. Motor 7 transfers the yuzu to the peeling area encoder target.
+4. Motor 2 rotates the yuzu; Motors 3–5 set up and peel using the saved contour.
+5. Motor 7 retreats to its partial retreat encoder target.
+6. Motor 1 lowers to the drop standby encoder target.
+7. Motor 7 moves to the drop area encoder target.
+8. Motor 1 returns home to release the yuzu.
+
+The three Motor 7 targets and Motor 1 drop standby target start blank. Enter
+measured absolute encoder positions in the Operation sequence tab before
+running those steps. Motor 7 targets must decrease from peeling area to
+partial retreat to drop area. Motor 1 must stay within Motor 7's applied
+clearance range during each transfer; the full sequence checks the drop
+standby target against that range before starting.
+
+Motor 1 pickup defaults to **Fixed encoder target**, with 234 mm entered as
+the initial target. This target is aligned to Motor 1's encoder count before
+commanding. Select **Camera offset** to calculate insertion from the saved
+camera Y offset, frame position, and placement corrections. The lift step
+uses the pickup target actually commanded by the placement step. Fixed pickup
+can run by itself without a camera snapshot; contour peeling still needs a
+captured camera contour or fixed demo contour.
+
 The operator panel controls guarded public interfaces for all seven machine
 motors across two AZD3A controllers and one single-axis AZD-KED. It never publishes directly to
 raw ros2_control topics. It shows per-axis ROS feedback freshness and guard
@@ -87,8 +114,9 @@ protocol are specified in `MOTOR_ROS2_INTERFACE.md`.
   clearance range, default 0..150 mm. The Motor 7 panel lets the operator
   set that upper limit from 0 to 400 mm. The backend stops a move if
   Motor 1 leaves the allowed range or its feedback goes stale. The
-  **Run full sequence** button remains disabled until the transfer step is
-  implemented and validated on the assembled mechanism.
+  Operation sequence transfer fields require measured encoder targets before
+  the full sequence can start. Motor 7 moves wait for fresh position feedback
+  and require Motor 1 within the applied clearance range.
 - The combined launch owns each slave once. Slave 0 contains physical
   Axes 1/2/3 (Motors 1/2/6); slave 1 contains Axes 4/5/6 (Motors 7/3/5);
   the single-axis slave 2 contains Motor 4 (physical Axis 7).
@@ -286,10 +314,13 @@ ramp reaches the -100° sweep endpoint. The final return home remains 20 rpm.
 All corrected targets must remain within
 Motor 1's applied maximum and the slides' 0..30 mm guards. These corrections
 are read when their motion step starts. Placement reads the current camera
-frame position, home, allowance, placement correction, and lift distance;
+frame position, home, allowance, placement correction, and selected lift mode;
 the placement geometry is then retained so lifting starts from the target
-that was actually commanded. The lift distance is read again when
-lift starts. Contour peeling reads the current Motor 3/4 center distances,
+that was actually commanded. The selected lift mode and value are read again when
+lift starts. **Lift by distance** subtracts the entered distance from the
+insertion target. **Lift to encoder position** commands the entered absolute
+Motor 1 encoder position; its number must be smaller than the insertion
+position and no smaller than home. Contour peeling reads the current Motor 3/4 center distances,
 separate corrections, and Motor 5 sweep speed. These can be adjusted after
 lifting without losing the saved camera contour. The peeler setup move does
 not need a snapshot. The conveyor distance display is a read-only backend
@@ -301,7 +332,7 @@ snapshot. The default offset is −30 mm and default inset radius is 17 mm;
 the Step 3 calculation restores the detector's 3 mm inset and targets the
 outer surface. The other editable fields include the Motor 1 frame encoder
 (default 204 mm), lift distance (default 155 mm), blade center distances (default
-35 mm each), and Motor 5 sweep speed (default 10°/s, maximum 150°/s). Motor 6's index distance
+35 mm each), and Motor 5 sweep speed (default 10°/s, maximum 180°/s). Motor 6's index distance
 remains read-only from its backend. The Operation Sequence tab has its own
 Motor 6 speed (default 100.0 mm/s) and Acc/Dec fields (120 rpm/s each), so
 the full run does not inherit values left in Manual control. A manually selected lift still requires

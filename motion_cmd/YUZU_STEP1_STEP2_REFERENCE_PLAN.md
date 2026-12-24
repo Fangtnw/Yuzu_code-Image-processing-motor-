@@ -46,8 +46,10 @@ Confirm movement from feedback.
 
 ## Step 2: lift
 
-The Step 2 input is an **upward travel distance**. The default is 155 mm, so
-`q_lift_mm = q_insert_mm - 155 mm`. The selected distance must be positive
+In the GUI, Step 2 defaults to **Lift by distance**. The default is 155 mm, so
+`q_lift_mm = q_insert_mm - 155 mm`. Select **Lift to encoder position** to command
+a fixed Motor 1 encoder reading instead (for example, 155 mm). The selected
+target must be above insertion and must not pass home. For distance mode, the distance must be positive
 and move at least one encoder count. The calculated target must satisfy
 `home_encoder_mm <= q_lift_mm < q_insert_mm`.
 The CLI requires Motor 1 feedback at the calculated insertion target before

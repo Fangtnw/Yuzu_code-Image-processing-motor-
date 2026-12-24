@@ -13,6 +13,26 @@ class Motor1ReferenceTests(unittest.TestCase):
         self.assertAlmostEqual(targets["lift_target_mm"], 79.0, delta=0.0006)
         self.assertEqual(targets["lift_distance_mm"], 155)
 
+    def test_absolute_lift_target_uses_encoder_coordinate(self):
+        targets = Motor1CameraReference().targets(-30, lift_target_mm=155)
+        self.assertAlmostEqual(targets["insertion_target_mm"], 234.0, delta=0.0006)
+        self.assertAlmostEqual(targets["lift_target_mm"], 155.0, delta=0.0006)
+        self.assertAlmostEqual(targets["lift_distance_mm"], 79.0, delta=0.0006)
+        with self.assertRaises(ValueError):
+            Motor1CameraReference().targets(-30, lift_target_mm=234)
+        with self.assertRaises(ValueError):
+            Motor1CameraReference().targets(-30, lift_target_mm=-1)
+
+    def test_fixed_pickup_target_overrides_camera_offset(self):
+        reference = Motor1CameraReference()
+        first = reference.targets(-30, insertion_target_mm=220)
+        second = reference.targets(20, insertion_target_mm=220)
+        self.assertAlmostEqual(first["insertion_target_mm"], 220, delta=0.0006)
+        self.assertAlmostEqual(second["insertion_target_mm"], 220, delta=0.0006)
+        self.assertAlmostEqual(first["lift_target_mm"], 65, delta=0.0012)
+        with self.assertRaises(ValueError):
+            reference.targets(-30, insertion_target_mm=0)
+
     def test_camera_offset_target_accounts_for_detector_inset(self):
         targets = Motor1CameraReference().targets(20, 120)
         self.assertAlmostEqual(targets["insertion_target_mm"], 184.0, delta=0.0006)

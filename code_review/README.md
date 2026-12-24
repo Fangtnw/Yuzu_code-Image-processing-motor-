@@ -18,8 +18,8 @@ The mapping is implemented in `motion_cmd/config/` and `motion_cmd/urdf/`. Motor
 
 ## Motion flow
 
-The GUI publishes guarded `/yuzu/motorN/...` commands. Each motor guard checks its limits and feedback before sending commands to `ros2_control`. `conveyor_index.py` handles Motor 6 indexed moves. `yuzu_motor1_reference.py` plans pickup; `yuzu_motor1_reference_cli.py` executes its GUI request. `yuzu_contour_feed.py`, `yuzu_motor5_orbit_plan.py`, and `peeling_contour_plan.py` calculate the peel path; `peeling_contour_executor.py` runs it. The GUI receives camera measurements from an external computer.
+The GUI publishes guarded `/yuzu/motorN/...` commands. Each motor guard checks its limits and feedback before sending commands to `ros2_control`. `conveyor_index.py` handles Motor 6 indexed moves. `yuzu_motor1_reference.py` plans pickup from either a fixed encoder target (the default) or the camera Y offset; `yuzu_motor1_reference_cli.py` executes its GUI request. `yuzu_absolute_move_cli.py` executes the operator-entered Motor 7 transfer and Motor 1 drop targets. `yuzu_contour_feed.py`, `yuzu_motor5_orbit_plan.py`, and `peeling_contour_plan.py` calculate the peel path; `peeling_contour_executor.py` runs it. The GUI receives camera measurements from an external computer.
 
 The included `patches/ethercat-driver-multiaxis.patch` extends the pinned EtherCAT driver from `azd3a_ws.repos` for the two three-axis drives. The upstream driver retains its Apache-2.0 license; the application license is in `LICENSE`.
 
-For layout inspection without connected hardware, launch with `gui_only:=true`. The full automatic sequence remains disabled while the Motor 7 transfer step is integrated.
+For layout inspection without connected hardware, launch with `gui_only:=true`. The operation sequence requires measured Motor 7 peeling, retreat, and drop positions plus a Motor 1 drop standby position in the GUI. No transfer targets are supplied by default.

@@ -151,7 +151,7 @@ The Motor 5 speed command is prepared before the grip command.
 During the sweep it interpolates the prevalidated 5° slide targets
 from measured Motor 5 angle and updates both slides at 20 Hz. The Motor 5
 guard limits sweep speed to 10°/s by default; `--sweep-speed-deg-s` accepts
-1..150°/s. `--fade-sweep-speed-deg-s` separately sets the speed around the
+1..180°/s. `--fade-sweep-speed-deg-s` separately sets the speed around the
 top/bottom offset at -90° (default 5°/s, maximum the normal sweep speed).
 The speed reduction begins before the fade ramp to allow for command delivery;
 normal speed resumes after the ramp, or before return to release when the

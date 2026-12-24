@@ -32,6 +32,10 @@ def build_parser():
                         help="Motor travel sign for a positive image Y offset; default -1")
     parser.add_argument("--lift-mm", type=float, default=None,
                         help="Positive Step 2 upward travel distance; default 155 mm for preview")
+    parser.add_argument("--lift-target-mm", type=float, default=None,
+                        help="Absolute Motor 1 encoder target after lifting; overrides --lift-mm")
+    parser.add_argument("--insertion-target-mm", type=float, default=None,
+                        help="Absolute Motor 1 pickup target; overrides camera placement calculation")
     parser.add_argument("--step", choices=("plan", "insert", "lift", "home", "demo"), default="plan",
                         help="demo performs insertion then lift using one captured offset")
     parser.add_argument("--execute", action="store_true",
@@ -70,14 +74,14 @@ def main():
             reader.destroy_node()
             if rclpy.ok():
                 rclpy.shutdown()
-    if args.execute and args.step in ("lift", "demo") and args.lift_mm is None:
-        raise SystemExit("Specify --lift-mm explicitly for Step 2 motion")
+    if args.execute and args.step in ("lift", "demo") and args.lift_mm is None and args.lift_target_mm is None:
+        raise SystemExit("Specify --lift-mm or --lift-target-mm explicitly for Step 2 motion")
     lift_mm = 155.0 if args.lift_mm is None else args.lift_mm
     targets = Motor1CameraReference(
         args.frame_center_mm, args.home_mm, args.pierce_depth_mm,
         args.detector_inset_mm, args.allowance_mm, args.offset_multiplier,
         args.placement_offset_mm,
-    ).targets(args.y_offset_mm, lift_mm)
+    ).targets(args.y_offset_mm, lift_mm, args.lift_target_mm, args.insertion_target_mm)
     if (not math.isfinite(args.max_position_mm) or not 0.0 < args.max_position_mm <= 400.0
             or any(targets[name] > args.max_position_mm + 1e-6
                    for name in ("home_position_mm", "insertion_target_mm", "lift_target_mm"))):

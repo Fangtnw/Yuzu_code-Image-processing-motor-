@@ -46,7 +46,7 @@ MOTOR7_MAX_POSITION_MM = 400.0
 MOTOR7_DEFAULT_SPEED_MM_S = 450.0
 MOTOR7_MAX_SPEED_MM_S = 600.0
 MOTOR7_DEFAULT_MOTOR1_CLEARANCE_MM = 150.0
-MOTOR7_TRANSFER_READY = False  # Set only after endpoints, Motor 1 clearance, and transfer step are implemented.
+MOTOR7_TRANSFER_READY = True  # Sequence endpoints are required operator inputs.
 AXIS1_MIN_MM = 0.0
 AXIS1_MAX_MM = 400.0
 AXIS1_DEFAULT_MAX_MM = 250.0
@@ -608,7 +608,7 @@ class YuzuOperatorGui:
     def _build_operation_tab(self, parent: ttk.Frame) -> None:
         ttk.Label(
             parent,
-            text="Run individual steps for testing. Motor 7 transfer endpoints are not measured yet, so the full cycle is unavailable. Capture saves the camera offset and contour; Operator inputs apply when each motion step starts.",
+            text="Run individual steps for testing. Enter measured Motor 7 transfer and Motor 1 drop targets before those steps. Capture saves the camera offset and contour; Operator inputs apply when each motion step starts.",
             style="Status.TLabel",
             wraplength=900,
         ).pack(anchor="w", pady=(0, 10))
@@ -621,7 +621,15 @@ class YuzuOperatorGui:
             ("Step 1 · Conveyor decel (rpm/s)", f"{MOTOR6_ACCELERATION_RPM_S:.1f}"),
             ("Camera frame Motor 1 encoder (mm)", "204.0"),
             ("Motor 1 home (mm)", "0.0"),
+            ("Motor 1 pickup mode", "Fixed encoder target"),
+            ("Motor 1 pickup encoder (mm)", "234.0"),
+            ("Motor 1 lift mode", "Lift by distance"),
             ("Motor 1 lift distance (mm)", "155.0"),
+            ("Motor 1 lift to encoder (mm)", "155.0"),
+            ("Motor 7 peeling area encoder (mm)", ""),
+            ("Motor 7 partial retreat encoder (mm)", ""),
+            ("Motor 1 drop standby encoder (mm)", ""),
+            ("Motor 7 drop area encoder (mm)", ""),
             ("Motor 1 extra allowance (mm)", "0.0"),
             ("Motor 1 placement correction (mm, +down)", "0.0"),
             ("Fixed demo Y offset (mm)", "-30.0"),
@@ -648,7 +656,9 @@ class YuzuOperatorGui:
             display_label = (label + " · backend fixed" if label.startswith("Step 1 · Motor 6 positioning distance")
                              else label)
             ttk.Label(settings, text=display_label).grid(row=row // 2, column=(row % 2) * 2, sticky="w", padx=4, pady=3)
-            choices = {"Motor 2 direction": ("CCW", "CW"),
+            choices = {"Motor 1 pickup mode": ("Fixed encoder target", "Camera offset"),
+                       "Motor 1 lift mode": ("Lift by distance", "Lift to encoder position"),
+                       "Motor 2 direction": ("CCW", "CW"),
                        "Peel orbit mode": ("Side start (0°)", "Top start (−90°)")}
             entry = (ttk.Combobox(settings, width=18, values=choices[label], state="readonly")
                      if label in choices else ttk.Entry(settings, width=12))
@@ -686,12 +696,16 @@ class YuzuOperatorGui:
         steps = (
             "1. Yuzu positioning — Motor 6 forward distance",
             "2. Capture camera offset and 72-ray contour after conveyor stops",
-            "3. Yuzu placement — Motor 1 pierce using saved offset",
-            "4. Lift yuzu — Motor 1 rise by selected distance",
-            "5. Rotate yuzu — Motor 2 selected direction",
-            "6. Peeler setup — selected side/top start, slides retracted",
-            "7. Peel contour — selected orbit, return, release, home",
-            "8. Motor 1 return home",
+            "3. Yuzu placement — Motor 1 pierce using selected pickup mode",
+            "4. Lift yuzu — Motor 1 use selected lift mode",
+            "5. Transfer yuzu — Motor 7 to peeling area",
+            "6. Rotate yuzu — Motor 2 selected direction",
+            "7. Peeler setup — selected side/top start, slides retracted",
+            "8. Peel contour — selected orbit, return, release, home",
+            "9. Motor 7 partial retreat",
+            "10. Motor 1 lower to drop standby",
+            "11. Motor 7 transfer to drop area",
+            "12. Motor 1 return home to release yuzu",
         )
         self.operation_steps = steps
         self.operation_step_index = 0
@@ -925,6 +939,33 @@ class YuzuOperatorGui:
             placement_offset_mm=float(self._operation_value("Motor 1 placement correction (mm, +down)")),
         )
 
+    def _operation_lift_inputs(self) -> tuple[float, float | None]:
+        mode_entry = self.operation_entries.get("Motor 1 lift mode")
+        mode = mode_entry.get() if mode_entry is not None else "Lift by distance"
+        if mode == "Lift by distance":
+            return float(self._operation_value("Motor 1 lift distance (mm)")), None
+        if mode == "Lift to encoder position":
+            return 155.0, float(self._operation_value("Motor 1 lift to encoder (mm)"))
+        raise ValueError(f"Unknown Motor 1 lift mode: {mode}")
+
+    def _operation_pickup_target(self) -> float | None:
+        mode_entry = self.operation_entries.get("Motor 1 pickup mode")
+        mode = mode_entry.get() if mode_entry is not None else "Camera offset"
+        if mode == "Camera offset":
+            return None
+        if mode == "Fixed encoder target":
+            return self._operation_absolute_target("Motor 1 pickup encoder (mm)", self._motor1_max_mm())
+        raise ValueError(f"Unknown Motor 1 pickup mode: {mode}")
+
+    def _operation_absolute_target(self, label: str, maximum: float) -> float:
+        raw = self._operation_value(label).strip()
+        if not raw:
+            raise ValueError(f"Enter the measured {label} before running this step")
+        value = float(raw)
+        if not math.isfinite(value) or not 0 <= value <= maximum:
+            raise ValueError(f"{label} must be within 0..{maximum:g} mm")
+        return value
+
     def _operation_start_process(self, command: list[str], step: int, advance: bool) -> None:
         self.operation_process = subprocess.Popen(command, stdout=subprocess.PIPE,
                                                   stderr=subprocess.STDOUT, text=True)
@@ -935,22 +976,30 @@ class YuzuOperatorGui:
         self._operation_run_step(self.operation_steps.index(self.operation_selected_step.get()), False)
 
     def operation_run_full(self) -> None:
-        if not MOTOR7_TRANSFER_READY:
-            messagebox.showerror("Full cycle unavailable", "Motor 7 transfer endpoints and Motor 1 clearance tolerance must be measured before the full cycle can run.")
-            return
         if self.operation_auto_running or self.operation_process is not None or self.motor6_pending:
             self.status_text.set("Wait for the current operation before starting a full sequence.")
             return
-        if not all(self._operation_step_ready(step) for step in (0, 2, 4, 5)):
-            messagebox.showerror("Sequence not ready", "Motors 1, 2, 3, 4, 5 and 6 need fresh enabled feedback.")
+        if not all(self._operation_step_ready(step) for step in (0, 2, 4, 5, 6, 7, 8, 9, 10)):
+            messagebox.showerror("Sequence not ready", "Motors 1–7 need fresh enabled feedback.")
             return
         if self.axis2_running:
             messagebox.showerror("Sequence not ready", "Stop Motor 2 before starting a full sequence.")
             return
         try:
             home_mm = float(self._operation_value("Motor 1 home (mm)"))
+            lift, lift_target = self._operation_lift_inputs()
             self._validate_motor1_targets(self._operation_reference().targets(
-                0.0, float(self._operation_value("Motor 1 lift distance (mm)"))))
+                0.0, lift, lift_target, self._operation_pickup_target()))
+            peel = self._operation_absolute_target("Motor 7 peeling area encoder (mm)", self._motor7_max_mm())
+            retreat = self._operation_absolute_target("Motor 7 partial retreat encoder (mm)", self._motor7_max_mm())
+            drop = self._operation_absolute_target("Motor 7 drop area encoder (mm)", self._motor7_max_mm())
+            standby = self._operation_absolute_target("Motor 1 drop standby encoder (mm)", self._motor1_max_mm())
+            clearance = (self.node.motor7_clearance_max_mm if self.node.motor7_clearance_max_mm is not None
+                         else MOTOR7_DEFAULT_MOTOR1_CLEARANCE_MM)
+            if not peel > retreat > drop:
+                raise ValueError("Motor 7 targets must decrease: peeling area > partial retreat > drop area")
+            if standby > clearance:
+                raise ValueError(f"Motor 1 drop standby must be at or below Motor 7 clearance {clearance:g} mm")
             positions = (self.node.axis1_position_m, self.node.motor3_position_m,
                          self.node.motor4_position_m, self.node.motor5_position_rad,
                          self.node.motor5_zero_position_rad)
@@ -1007,8 +1056,8 @@ class YuzuOperatorGui:
             self.operation_auto_running = False
             self.status_text.set("Full sequence complete; all commanded steps confirmed by feedback.")
             return
-        if step in (5, 6) and self.operation_motor2_started:
-            if not self.axis2_running or not self._operation_step_ready(4):
+        if step in (6, 7) and self.operation_motor2_started:
+            if not self.axis2_running or not self._operation_step_ready(5):
                 self._stop_full_sequence("Motor 2 stopped or lost enabled feedback before peeling")
                 return
             measured = self.node.axis2_velocity_rad_s
@@ -1052,8 +1101,9 @@ class YuzuOperatorGui:
             self._stop_full_sequence("Step did not start; check the operation message")
 
     def _operation_step_ready(self, step: int) -> bool:
-        motors = {0: (6,), 1: (), 2: (1,), 3: (1,), 4: (2,),
-                  5: (3, 4, 5), 6: (2, 3, 4, 5), 7: (1,)}[step]
+        motors = {0: (6,), 1: (), 2: (1,), 3: (1,), 4: (1, 7),
+                  5: (2,), 6: (3, 4, 5), 7: (2, 3, 4, 5),
+                  8: (1, 7), 9: (1,), 10: (1, 7), 11: (1,)}[step]
         return all(self.node.feedback_is_fresh_for(f"motor{motor}")
                    and self.node.drive_status[f"motor{motor}"] is not None
                    and (self.node.drive_status[f"motor{motor}"] & OPERATION_ENABLED_MASK)
@@ -1110,22 +1160,28 @@ class YuzuOperatorGui:
                     self.operation_step_index = 2
                     self._update_operation_step_text()
             return
-        if self.operation_snapshot is None and step not in (5, 7):
+        pickup_mode = self.operation_entries.get("Motor 1 pickup mode")
+        pickup_fixed = step in (2, 3) and pickup_mode is not None and pickup_mode.get() == "Fixed encoder target"
+        if (self.operation_snapshot is None or (step == 7 and "contour" not in self.operation_snapshot)) and step in (2, 3, 7) and not pickup_fixed:
             if self.operation_data_source.get() == "Fixed demo values":
                 if not self.operation_capture_snapshot():
                     return
             else:
-                messagebox.showerror("No cycle snapshot", "Capture the visible fruit before lifting, or select fixed demo values.")
+                messagebox.showerror("No cycle snapshot", "Capture the visible fruit before contour peeling, or select fixed demo values.")
                 return
         try:
-            if step in (2, 3, 7):
+            if step in (2, 3, 11):
                 offset = self.operation_snapshot["offset"] if self.operation_snapshot is not None else 0.0
-                lift = float(self._operation_value("Motor 1 lift distance (mm)"))
-                reference = (self.operation_snapshot.get("placement_reference")
-                             if step == 3 and self.operation_snapshot is not None else None) or self._operation_reference()
-                targets = reference.targets(offset, lift)
+                lift, lift_target = self._operation_lift_inputs()
+                saved_reference = (self.operation_snapshot.get("placement_reference")
+                                   if self.operation_snapshot is not None else None)
+                reference = (saved_reference if step == 3 else None) or self._operation_reference()
+                fixed_pickup = (self.operation_snapshot.get("insertion_target_mm")
+                                if step == 3 and self.operation_snapshot is not None
+                                else self._operation_pickup_target())
+                targets = reference.targets(offset, lift, lift_target, fixed_pickup)
                 self._validate_motor1_targets(targets)
-                part = {2: "insert", 3: "lift", 7: "home"}[step]
+                part = {2: "insert", 3: "lift", 11: "home"}[step]
                 if part in ("insert", "lift"):
                     expected = (targets["home_position_mm"] if part == "insert"
                                 else targets["insertion_target_mm"])
@@ -1140,12 +1196,34 @@ class YuzuOperatorGui:
                            "--y-offset-mm", str(offset), "--frame-center-mm", str(reference.frame_center_position_mm),
                            "--home-mm", str(reference.home_position_mm), "--allowance-mm", str(reference.allowance_mm),
                            "--placement-offset-mm", str(reference.placement_offset_mm),
-                           "--lift-mm", str(lift), "--max-position-mm", str(self._motor1_max_mm()),
+                           "--max-position-mm", str(self._motor1_max_mm()),
                            "--step", part, "--execute"]
+                command.extend(("--lift-mm", str(lift)) if lift_target is None
+                               else ("--lift-target-mm", str(lift_target)))
+                if fixed_pickup is not None:
+                    command.extend(("--insertion-target-mm", str(fixed_pickup)))
                 if step == 2:
+                    if self.operation_snapshot is None:
+                        self.operation_snapshot = {"offset": offset, "source": "fixed pickup"}
                     self.operation_snapshot["placement_reference"] = reference
                     self.operation_snapshot["insertion_target_mm"] = targets["insertion_target_mm"]
-            elif step == 4:
+            elif step in (4, 8, 9, 10):
+                label = {4: "Motor 7 peeling area encoder (mm)",
+                         8: "Motor 7 partial retreat encoder (mm)",
+                         9: "Motor 1 drop standby encoder (mm)",
+                         10: "Motor 7 drop area encoder (mm)"}[step]
+                motor = 1 if step == 9 else 7
+                maximum = self._motor1_max_mm() if motor == 1 else self._motor7_max_mm()
+                target = self._operation_absolute_target(label, maximum)
+                clearance = (self.node.motor7_clearance_max_mm if self.node.motor7_clearance_max_mm is not None
+                             else MOTOR7_DEFAULT_MOTOR1_CLEARANCE_MM)
+                if motor == 7:
+                    if self.node.axis1_position_m is None or self.node.axis1_position_m * 1000 > clearance + 0.1:
+                        raise ValueError(f"Motor 1 must be within 0..{clearance:g} mm before Motor 7 moves")
+                command = [sys.executable, "-u", "-m", "motor_controller.yuzu_absolute_move_cli",
+                           "--motor", str(motor), "--target-mm", str(target),
+                           "--max-mm", str(maximum), "--motor1-clearance-mm", str(clearance)]
+            elif step == 5:
                 if self.axis2_running:
                     raise ValueError("Motor 2 is already rotating; stop it before starting this step")
                 if self.node.motor2_publisher.get_subscription_count() == 0:
@@ -1169,7 +1247,7 @@ class YuzuOperatorGui:
                     self._update_operation_step_text()
                 self.status_text.set(f"Motor 2 {direction} rotation requested at {rpm:.1f} rpm; watchdog active.")
                 return
-            elif step == 5:
+            elif step == 6:
                 orbit_mode = self._operation_orbit_mode()
                 setup_speed = float(self._operation_value("Motor 5 sweep speed (deg/s)"))
                 if not math.isfinite(setup_speed) or not 1.0 <= setup_speed <= MAX_SWEEP_SPEED_DEG_S:
@@ -1179,7 +1257,7 @@ class YuzuOperatorGui:
                 command = [sys.executable, "-u", "-m", "motor_controller.peeling_contour_executor",
                            "--phase", "setup", "--orbit-mode", orbit_mode,
                            "--sweep-speed-deg-s", str(setup_speed), "--execute"]
-            elif step == 6:
+            elif step == 7:
                 orbit_mode = self._operation_orbit_mode()
                 minimum_needed = -100.0 if orbit_mode == "side" else -90.0
                 if self._motor5_min_deg() > minimum_needed:
@@ -2396,7 +2474,7 @@ class YuzuOperatorGui:
                 pass
             self.operation_contour_file = None
         if process.returncode == 0:
-            if step == 6:
+            if step == 7:
                 self._stop_operation_motor2()
             if advance or step >= self.operation_step_index:
                 self.operation_step_index = step + 1
@@ -2685,7 +2763,7 @@ class YuzuOperatorGui:
             state="normal" if MOTOR7_TRANSFER_READY and not self.operation_auto_running
             and self.operation_process is None and not self.motor6_pending
             and not self.operation_conveyor_request and not self.axis2_running
-            and all(self._operation_step_ready(step) for step in (0, 2, 4, 5)) else "disabled")
+            and all(self._operation_step_ready(step) for step in (0, 2, 4, 5, 6, 7, 8, 9, 10)) else "disabled")
         self.operation_capture_button.configure(state="disabled" if self.operation_auto_running else "normal")
         if connected_count == 0:
             banner, color = "BACKEND OFFLINE · motor commands disabled", "#5b6470"

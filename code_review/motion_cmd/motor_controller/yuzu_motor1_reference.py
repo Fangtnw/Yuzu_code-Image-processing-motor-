@@ -41,7 +41,7 @@ class Motor1CameraReference:
     offset_multiplier: int = -1
     placement_offset_mm: float = 0.0
 
-    def targets(self, y_offset_mm, lift_mm=155.0):
+    def targets(self, y_offset_mm, lift_mm=155.0, lift_target_mm=None, insertion_target_mm=None):
         frame_position = _finite_positive("frame-center encoder position", self.frame_center_position_mm)
         home = _finite_positive("home position", self.home_position_mm, allow_zero=True)
         pierce = _finite_positive("pierce depth", self.pierce_depth_mm, allow_zero=True)
@@ -55,19 +55,23 @@ class Motor1CameraReference:
             raise ValueError("camera Y offset must be finite")
         if self.offset_multiplier not in (-1, 1):
             raise ValueError("offset multiplier must be -1 or +1")
-        lift = _finite_positive("lift distance", lift_mm)
         _motor1_target("home", home)
         _motor1_target("frame center", frame_position)
-        insertion = _motor1_target(
-            "Step 1 insertion",
+        insertion = _motor1_target("Step 1 insertion",
             frame_position + self.offset_multiplier * offset + pierce - inset + allowance
-            + placement_offset,
-        )
-        lifted = _motor1_target("Step 2 lift", insertion - lift)
+            + placement_offset if insertion_target_mm is None else float(insertion_target_mm))
+        if insertion <= home:
+            raise ValueError("Insertion target must be below the home position")
+        if lift_target_mm is None:
+            lift = _finite_positive("lift distance", lift_mm)
+            lifted = _motor1_target("Step 2 lift", insertion - lift)
+        else:
+            lifted = _motor1_target("Step 2 lift", float(lift_target_mm))
+            lift = insertion - lifted
         if lifted < home:
             raise ValueError("Step 2 lift target must not pass above the home position")
         if lifted >= insertion:
-            raise ValueError("Step 2 lift distance is too small to move one encoder count upward")
+            raise ValueError("Step 2 lift target must be below the insertion encoder position")
         return {
             "insertion_target_mm": insertion,
             "lift_target_mm": lifted,

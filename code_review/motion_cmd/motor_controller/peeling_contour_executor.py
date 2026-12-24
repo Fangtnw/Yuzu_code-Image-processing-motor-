@@ -43,7 +43,7 @@ def parser():
     p.add_argument("--contour-file", help="JSON file containing one previously captured 72-ray contour")
     p.add_argument("--waypoint-timeout-s", type=float, default=15.0)
     p.add_argument("--sweep-speed-deg-s", type=float, default=10.0,
-                   help="Continuous Motor 5 peel speed (1..150 deg/s)")
+                   help="Continuous Motor 5 peel speed (1..180 deg/s)")
     p.add_argument("--fade-sweep-speed-deg-s", type=float, default=5.0,
                    help="Motor 5 speed near the -90 degree top/bottom offset (1..normal speed)")
     p.add_argument("--contour-lag-limit-mm", type=float, default=5.0,
